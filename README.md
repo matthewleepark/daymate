@@ -1,6 +1,192 @@
 # Stop organizing your family's life. Start living it.
 
-Daymate takes the information parents already receive and turns it into an organized, shared family plan. 
-- Capture information without manually entering everything. 
-- Automatically identify the tasks, deadlines, and events. 
+Daymate takes the information parents already receive and turns it into an organized, shared family plan.
+- Capture information without manually entering everything.
+- Automatically identify the tasks, deadlines, and events.
 - Help the family share responsibility instead of leaving one person to remember everything.
+
+**One family. One shared plan. One less thing to remember.**
+
+---
+
+## What's in this repo
+
+A working, clickable prototype of the six core screens from the [product blueprint](docs/BLUEPRINT.md), plus a real backend.
+
+| Screen | What it does |
+|---|---|
+| **Welcome** | Big, calm start. Get started, sign in with a family code, or explore a sample family. Language picker. |
+| **Family setup** | Name the family, add people, then invite another parent, a grandparent or a caregiver with plain-language permissions. |
+| **Today (home)** | A short Family Check-In you can *listen* to, today's timeline (Now / Next), "Don't forget", and Add Something. |
+| **Add Something** | Speak it, take a picture, or type it. Daymate proposes an item, asks one simple question for anything missing, flags guesses with "Please check", and saves nothing until you tap **Yes, add it**. |
+| **Family** | A week strip and one card per person showing their plans for the day. Tap a name for their own page. |
+| **Reminders** | Things to do and things to remember, grouped by when, with big tap-to-finish circles and Undo. |
+
+It works on phones (iPhone and Android), tablets and computers. On an iPhone, open it in Safari and choose **Share → Add to Home Screen** to use it like an app.
+
+Design rules followed everywhere: large readable text (Atkinson Hyperlegible, a typeface made for low-vision readers), large buttons with words, friendly icons, no crowded screens, no extra menus, and the same navigation on every screen. A **Text size** setting makes everything bigger. English and Spanish are built in, with local date and time formats.
+
+---
+
+## Try it
+
+### 1. Run it on your computer (full version, with the backend)
+
+You need [Node.js](https://nodejs.org) 22.13 or newer.
+
+```powershell
+npm install
+npm start
+```
+
+Open http://localhost:3000. The terminal also prints a Wi-Fi address (like `http://192.168.0.3:3000`) you can open on your phone if it is on the same Wi-Fi.
+
+> The microphone only works on `localhost` or an `https://` address, which is a browser rule. To test "Speak it" on a phone, use the GitHub Pages preview below.
+
+### 2. Turn on the AI reader (optional)
+
+Without a key, Daymate reads sentences with its built-in rules (English), and "Take a picture" shows a clearly labelled sample flyer. To read real photos and sentences in any language:
+
+1. Copy `.env.example` to `.env`.
+2. Put your Anthropic API key after `ANTHROPIC_API_KEY=`.
+3. Run `npm start` again. The terminal says `AI reader: on`.
+
+### 3. Share a clickable preview (GitHub Pages)
+
+The `web/` folder also runs with no server. Everything is then saved only on that device, which is right for user tests.
+
+1. On GitHub, open **Settings → Pages** and set **Source** to **GitHub Actions**.
+2. Open **Actions → Deploy preview to GitHub Pages → Run workflow**.
+3. Optional: to redeploy on every push, add a repository variable `DEPLOY_PAGES` = `true` under **Settings → Secrets and variables → Actions → Variables**.
+
+> GitHub Pages on a **private** repo needs GitHub Pro, which is free with the GitHub Student Developer Pack.
+
+### Run the tests
+
+```powershell
+npm test
+```
+
+There are 31 tests: the sentence reader, the permission rules, and the whole API end to end.
+
+---
+
+## How it's built
+
+```
+daymate/
+├─ web/                      The app (plain HTML, CSS and JavaScript, no build step)
+│  ├─ index.html
+│  ├─ css/styles.css         The design system (colors, type, every component)
+│  ├─ js/
+│  │  ├─ main.js, app.js     Start-up, router, shared navigation, event wiring
+│  │  ├─ store.js            Picks where data lives: the server, or this device
+│  │  ├─ i18n.js             English + Spanish, dates/times per region
+│  │  ├─ screens/            One file per screen
+│  │  ├─ ui/                 Shared pieces: item rows, sheets, settings, invites
+│  │  ├─ repo/               local.js (on-device) and remote.js (talks to the API)
+│  │  └─ core/               Logic shared with the server (see below)
+│  ├─ manifest.webmanifest   Makes it installable
+│  └─ sw.js                  Lets it open offline
+├─ server/                   The backend (Node.js, no framework)
+│  ├─ index.js               Starts the server
+│  ├─ app.js                 Routes, security checks, static files
+│  ├─ db.js                  SQLite database and every query
+│  ├─ auth.js                Sessions, invite codes, rate limiting
+│  ├─ permissions.js         Who can see and change what
+│  └─ assistant.js           The Family Memory Assistant (rules + Claude)
+├─ test/                     Automated tests (node --test)
+└─ docs/                     Product blueprint and the user-test script
+```
+
+`web/js/core/` holds plain JavaScript with no browser or server code: dates, family rules, the sentence reader and the check-in. Both the app and the server import the same files, so a sentence is understood the same way in both places.
+
+---
+
+## The backend, in plain English
+
+**The server** (`server/app.js`) is a small Node.js program. Every request goes through the same steps:
+
+1. **Security headers.** These tell the browser to only run Daymate's own scripts and to refuse to be framed by other sites.
+2. **Origin check.** It refuses changes coming from another website. This blocks "cross-site request forgery", where a bad site tries to act on your behalf.
+3. **Find the route.** For example, `POST /api/items` means "add an item".
+4. **Read the JSON body**, with a size limit.
+5. **Who is asking?** It checks the session cookie (below).
+6. **Are they allowed?** It checks the permission rules (below).
+7. **Do the work** and send back everything this person is allowed to see.
+
+**The database** (`server/db.js`) is SQLite, built into Node, so there is nothing to install. The whole database is one file, `data/daymate.db`. It has four tables: `households`, `members`, `items` and `sessions`. Deleting a household automatically deletes everything that belongs to it ("ON DELETE CASCADE"). All SQL lives in this one file, so moving to Postgres later only touches it.
+
+**Signing in** (`server/auth.js`):
+
+- Creating a family, or joining with an invite code, gives the browser a long random **session token** in an `HttpOnly` cookie. JavaScript on the page can't read that cookie, so a malicious script can't steal it.
+- The database stores only a **SHA-256 hash** of the token. If the database ever leaked, the hashes couldn't be used to sign in.
+- **Invite codes** look like `K7QP-2M4X`. They skip easily confused characters (0/O, 1/I) so a grandparent can read one over the phone.
+- The join endpoint is **rate limited** (20 tries per 15 minutes) so nobody can guess codes.
+
+**Permissions** (`server/permissions.js`) are checked on the server, so nobody can get around them by editing the app in their browser:
+
+| Access | Sees | Good for |
+|---|---|---|
+| Everything | The whole family plan; can manage people, export and delete | Parents |
+| Pickups and their own tasks | All pickups plus anything they are part of | Grandparents, sitters |
+| Just their own plans | Only things they are part of | Kids |
+
+Invite codes and contact details are only shown to parents. Families can never see each other's data; the tests check this.
+
+**The Family Memory Assistant** (`server/assistant.js`):
+
+- **The rules engine** (`web/js/core/understand.js`) is free, instant and works offline. It finds the day ("next Friday", "11/20", "the 14th"), the time ("4:30", "3-5pm", "noon") and vague times it keeps as words ("after school"). It also finds the place, who it is for and who is taking care of it, and decides whether it is an appointment, event, task, reminder or pickup.
+- **Claude** (`claude-opus-5-5` at low effort, through the official `@anthropic-ai/sdk`) handles photos and messy sentences in any language when an API key is set. Its answer is held to a strict JSON schema. Server-side refusal fallbacks are on, so a declined request is retried on a suitable model automatically.
+- **Both engines** feed the same `buildProposal()` check. Unknown people are dropped, bad dates become blanks, and anything missing becomes a question. Anything inferred (such as AM vs PM) is flagged "Please check". If the AI fails, text falls back to the rules.
+
+**Privacy built in:** separate accounts, server-side permissions, hashed sessions, export (`GET /api/export`) and delete (`DELETE /api/household`), and no data sent anywhere for ads.
+
+### API
+
+| Method | Path | Who | What |
+|---|---|---|---|
+| GET | `/api/health` | anyone | Is the server up? Is the AI reader on? |
+| POST | `/api/households` | anyone | Create a family and sign in as its parent |
+| POST | `/api/households/sample` | anyone | Create the sample family (for demos and tests) |
+| POST | `/api/join` | anyone | Sign in with an invite code |
+| POST | `/api/logout` | anyone | Sign out |
+| GET | `/api/me` | member | Everything you're allowed to see |
+| PATCH / DELETE | `/api/household` | parent | Rename, change check-in time / delete everything |
+| GET | `/api/export` | parent | Download all family data as JSON |
+| POST | `/api/members` | parent | Add a person (optionally with an invite) |
+| PATCH / DELETE | `/api/members/:id` | parent | Change access / remove a person |
+| POST | `/api/members/:id/invite` | parent | Create or show an invite code |
+| POST | `/api/items` | member | Add an appointment, event, task, reminder or pickup |
+| PATCH / DELETE | `/api/items/:id` | member* | Change, finish or delete (*if allowed) |
+| POST | `/api/understand` | member | Sentence → proposals |
+| POST | `/api/understand/photo` | member | Photo → proposals (needs the AI reader) |
+
+---
+
+## MVP checklist (from the blueprint)
+
+- [x] Create a household
+- [x] Invite family members (codes, text message, email; access chosen in plain words)
+- [x] Add by typing
+- [x] Add by voice (browser speech recognition, with a typing fallback)
+- [x] Photograph a flyer or appointment card (AI reader; a labelled sample flyer without a key)
+- [x] Review and confirm extracted details (nothing is saved without "Yes, add it")
+- [x] See the family schedule
+- [x] Add and assign reminders
+- [ ] Receive notifications: each item stores *when* to remind, but sending push notifications is next
+- [x] View the daily Family Check-In (and hear it read aloud)
+
+**Known limits, on purpose for v1:** repeating events ("every Tuesday" is added once and flagged), Apple/Google calendar sync, and push notifications. The rules engine understands English; other languages use the AI reader.
+
+## Next steps
+
+1. Run the [first customer test](docs/USER-TESTING.md) with 10–20 families before building more.
+2. Web push notifications for the check-in and per-person reminders.
+3. Repeating events.
+4. Optional Apple/Google calendar sync.
+5. Passkeys or magic-link sign-in to replace long-lived codes.
+
+---
+Matthew
+leepark@uw.edu

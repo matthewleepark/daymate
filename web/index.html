@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Daymate</title>
+  <meta name="description" content="One family. One shared plan. Daymate helps families remember and organize everyday life.">
+  <meta name="theme-color" content="#F6F3EC">
+  <meta name="color-scheme" content="light">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Daymate">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Fraunces:opsz,wght@9..144,500;9..144,600&display=swap">
+  <link rel="stylesheet" href="./css/styles.css">
+  <script type="module" src="./js/main.js"></script>
+</head>
+<body>
+  <button class="skip-link" type="button" data-action="skip">Skip to content</button>
+  <div id="app" class="app app-boot" aria-busy="true">
+    <svg class="boot-mark" viewBox="0 0 48 48" width="56" height="56" aria-hidden="true"><rect width="48" height="48" rx="14" fill="#A8BFA8"/><path d="M12 32a12 12 0 0 1 24 0z" fill="#FFF8EC"/><path d="M24 15.5v-4M13.4 21.4l-2.8-2.8M34.6 21.4l2.8-2.8" stroke="#FFF8EC" stroke-width="2.6" stroke-linecap="round"/><path d="M9 32h30" stroke="#2E3430" stroke-width="2.6" stroke-linecap="round"/></svg>
+  </div>
+  <dialog id="sheet" class="sheet" aria-labelledby="sheet-title"></dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <noscript><p style="padding:24px;font-family:sans-serif">Daymate needs JavaScript turned on.</p></noscript>
+</body>
+</html>
