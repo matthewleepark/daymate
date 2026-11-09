@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS households (
   id            TEXT PRIMARY KEY,
   name          TEXT NOT NULL,
   checkin_time  TEXT NOT NULL DEFAULT '07:30',
+  time_zone     TEXT NOT NULL DEFAULT 'UTC',
+  language      TEXT NOT NULL DEFAULT 'en',
   created_at    TEXT NOT NULL
 );
 
@@ -26,6 +28,8 @@ CREATE TABLE IF NOT EXISTS members (
   access        TEXT NOT NULL,
   is_manager    INTEGER NOT NULL DEFAULT 0,
   invite_code   TEXT UNIQUE,
+  invite_expires_at TEXT,
+  feed_token    TEXT UNIQUE,
   contact       TEXT,
   joined_at     TEXT,
   created_at    TEXT NOT NULL
@@ -58,13 +62,67 @@ CREATE TABLE IF NOT EXISTS items (
   done_by         TEXT,
   source          TEXT,
   created_by      TEXT,
+  repeat          TEXT NOT NULL DEFAULT 'none',
+  repeat_until    TEXT,
+  skip_dates      TEXT NOT NULL DEFAULT '[]',
+  done_dates      TEXT NOT NULL DEFAULT '[]',
   created_at      TEXT NOT NULL,
   updated_at      TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS items_by_household_date ON items(household_id, date);
+
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  endpoint      TEXT PRIMARY KEY,
+  member_id     TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  p256dh        TEXT NOT NULL,
+  auth          TEXT NOT NULL,
+  user_agent    TEXT,
+  created_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS push_by_member ON push_subscriptions(member_id);
+
+CREATE TABLE IF NOT EXISTS sent_notifications (
+  key           TEXT PRIMARY KEY,
+  sent_at       TEXT NOT NULL
+);
 `;
 
+// Columns added after the first release. Each is applied only when missing,
+// so a database created by an older version keeps working.
+const MIGRATIONS = [
+  ['households', 'time_zone', "TEXT NOT NULL DEFAULT 'UTC'"],
+  ['households', 'language', "TEXT NOT NULL DEFAULT 'en'"],
+  ['members', 'feed_token', 'TEXT'],
+  ['members', 'invite_expires_at', 'TEXT'],
+  ['items', 'repeat', "TEXT NOT NULL DEFAULT 'none'"],
+  ['items', 'repeat_until', 'TEXT'],
+  ['items', 'skip_dates', "TEXT NOT NULL DEFAULT '[]'"],
+  ['items', 'done_dates', "TEXT NOT NULL DEFAULT '[]'"],
+];
+
+function migrate(db) {
+  for (const [table, column, type] of MIGRATIONS) {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+    if (!columns.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS members_feed_token ON members(feed_token)');
+}
+
 const nowIso = () => new Date().toISOString();
+
+/** One corrupt row must never lock the whole family out. */
+function safeJson(text, fallback) {
+  try {
+    const v = JSON.parse(text || 'null');
+    return Array.isArray(v) ? v : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function householdFromRow(r) {
+  return { id: r.id, name: r.name, checkinTime: r.checkin_time, timeZone: r.time_zone || 'UTC', language: r.language || 'en', createdAt: r.created_at };
+}
 
 function memberFromRow(r) {
   return {
@@ -76,6 +134,8 @@ function memberFromRow(r) {
     access: r.access,
     isManager: r.is_manager === 1,
     inviteCode: r.invite_code,
+    inviteExpiresAt: r.invite_expires_at,
+    feedToken: r.feed_token,
     contact: r.contact,
     joined: Boolean(r.joined_at),
     createdAt: r.created_at,
@@ -93,7 +153,7 @@ function itemFromRow(r) {
     endTime: r.end_time,
     timeLabel: r.time_label,
     location: r.location,
-    forIds: JSON.parse(r.for_ids),
+    forIds: safeJson(r.for_ids, []),
     responsibleId: r.responsible_id,
     remind: r.remind,
     notes: r.notes,
@@ -102,6 +162,10 @@ function itemFromRow(r) {
     doneBy: r.done_by,
     source: r.source,
     createdBy: r.created_by,
+    repeat: r.repeat || 'none',
+    repeatUntil: r.repeat_until,
+    skipDates: safeJson(r.skip_dates, []),
+    doneDates: safeJson(r.done_dates, []),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -113,25 +177,33 @@ export function openDatabase(file = ':memory:') {
   db.exec('PRAGMA foreign_keys = ON;');
   if (file !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
   db.exec(SCHEMA);
+  migrate(db);
   return createRepository(db);
 }
 
 /** Every query the app needs, behind plain functions. */
 function createRepository(db) {
+  let inTransaction = false;
   const sql = (text) => db.prepare(text);
   const q = {
-    insertHousehold: sql('INSERT INTO households (id, name, checkin_time, created_at) VALUES (?, ?, ?, ?)'),
+    insertHousehold: sql('INSERT INTO households (id, name, checkin_time, time_zone, language, created_at) VALUES (?, ?, ?, ?, ?, ?)'),
     getHousehold: sql('SELECT * FROM households WHERE id = ?'),
-    updateHousehold: sql('UPDATE households SET name = ?, checkin_time = ? WHERE id = ?'),
+    listHouseholds: sql('SELECT * FROM households'),
+    updateHousehold: sql('UPDATE households SET name = ?, checkin_time = ?, time_zone = ?, language = ? WHERE id = ?'),
     deleteHousehold: sql('DELETE FROM households WHERE id = ?'),
 
-    insertMember: sql(`INSERT INTO members (id, household_id, name, role, color, access, is_manager, invite_code, contact, joined_at, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    insertMember: sql(`INSERT INTO members (id, household_id, name, role, color, access, is_manager, invite_code, invite_expires_at, contact, joined_at, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     getMember: sql('SELECT * FROM members WHERE id = ?'),
     listMembers: sql('SELECT * FROM members WHERE household_id = ? ORDER BY created_at, rowid'),
     memberByCode: sql('SELECT * FROM members WHERE invite_code = ?'),
-    updateMember: sql('UPDATE members SET name = ?, role = ?, color = ?, access = ?, contact = ? WHERE id = ?'),
-    setInviteCode: sql('UPDATE members SET invite_code = ? WHERE id = ?'),
+    updateMember: sql('UPDATE members SET name = ?, role = ?, color = ?, access = ?, is_manager = ?, contact = ? WHERE id = ?'),
+    setInviteCode: sql('UPDATE members SET invite_code = ?, invite_expires_at = ? WHERE id = ?'),
+    countManagers: sql('SELECT COUNT(*) AS n FROM members WHERE household_id = ? AND is_manager = 1'),
+    itemsMentioning: sql(`SELECT id, for_ids, done_by, created_by FROM items WHERE household_id = ? AND (for_ids LIKE ? OR done_by = ? OR created_by = ?)`),
+    rewriteItemPeople: sql('UPDATE items SET for_ids = ?, done_by = ?, created_by = ? WHERE id = ?'),
+    setFeedToken: sql('UPDATE members SET feed_token = ? WHERE id = ?'),
+    memberByFeedToken: sql('SELECT * FROM members WHERE feed_token = ?'),
     markJoined: sql('UPDATE members SET joined_at = COALESCE(joined_at, ?) WHERE id = ?'),
     deleteMember: sql('DELETE FROM members WHERE id = ?'),
 
@@ -142,20 +214,33 @@ function createRepository(db) {
     deleteExpiredSessions: sql('DELETE FROM sessions WHERE expires_at < ?'),
 
     insertItem: sql(`INSERT INTO items (id, household_id, kind, title, date, time, end_time, time_label, location, for_ids,
-                       responsible_id, remind, notes, done, done_at, done_by, source, created_by, created_at, updated_at)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+                       responsible_id, remind, notes, done, done_at, done_by, source, created_by,
+                       repeat, repeat_until, skip_dates, done_dates, created_at, updated_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     getItem: sql('SELECT * FROM items WHERE id = ?'),
     listItems: sql('SELECT * FROM items WHERE household_id = ? ORDER BY date, time'),
     updateItem: sql(`UPDATE items SET kind = ?, title = ?, date = ?, time = ?, end_time = ?, time_label = ?, location = ?,
-                       for_ids = ?, responsible_id = ?, remind = ?, notes = ?, done = ?, done_at = ?, done_by = ?, updated_at = ?
+                       for_ids = ?, responsible_id = ?, remind = ?, notes = ?, done = ?, done_at = ?, done_by = ?,
+                       repeat = ?, repeat_until = ?, skip_dates = ?, done_dates = ?, updated_at = ?
                      WHERE id = ?`),
     deleteItem: sql('DELETE FROM items WHERE id = ?'),
     clearResponsible: sql('UPDATE items SET responsible_id = NULL WHERE responsible_id = ?'),
+
+    upsertPush: sql(`INSERT INTO push_subscriptions (endpoint, member_id, p256dh, auth, user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?)
+                     ON CONFLICT(endpoint) DO UPDATE SET member_id = excluded.member_id, p256dh = excluded.p256dh, auth = excluded.auth`),
+    deletePush: sql('DELETE FROM push_subscriptions WHERE endpoint = ?'),
+    pushForMember: sql('SELECT * FROM push_subscriptions WHERE member_id = ?'),
+    pushCountForMember: sql('SELECT COUNT(*) AS n FROM push_subscriptions WHERE member_id = ?'),
+    wasSent: sql('SELECT 1 FROM sent_notifications WHERE key = ?'),
+    markSent: sql('INSERT OR IGNORE INTO sent_notifications (key, sent_at) VALUES (?, ?)'),
+    pruneSent: sql('DELETE FROM sent_notifications WHERE sent_at < ?'),
   };
 
   const repo = {
     /** Run several writes as one all-or-nothing unit. */
     transaction(fn) {
+      if (inTransaction) return fn(); // nested: join the outer transaction
+      inTransaction = true;
       db.exec('BEGIN');
       try {
         const result = fn();
@@ -164,20 +249,26 @@ function createRepository(db) {
       } catch (err) {
         db.exec('ROLLBACK');
         throw err;
+      } finally {
+        inTransaction = false;
       }
     },
 
     // Households
-    createHousehold({ id, name, checkinTime = '07:30' }) {
-      q.insertHousehold.run(id, name, checkinTime, nowIso());
+    createHousehold({ id, name, checkinTime = '07:30', timeZone = 'UTC', language = 'en' }) {
+      q.insertHousehold.run(id, name, checkinTime, timeZone, language, nowIso());
       return repo.getHousehold(id);
     },
     getHousehold(id) {
       const r = q.getHousehold.get(id);
-      return r ? { id: r.id, name: r.name, checkinTime: r.checkin_time, createdAt: r.created_at } : null;
+      return r ? householdFromRow(r) : null;
     },
-    updateHousehold(id, { name, checkinTime }) {
-      q.updateHousehold.run(name, checkinTime, id);
+    listHouseholds() {
+      return q.listHouseholds.all().map(householdFromRow);
+    },
+    updateHousehold(id, { name, checkinTime, timeZone, language }) {
+      const h = repo.getHousehold(id);
+      q.updateHousehold.run(name ?? h.name, checkinTime ?? h.checkinTime, timeZone ?? h.timeZone, language ?? h.language, id);
       return repo.getHousehold(id);
     },
     deleteHousehold(id) {
@@ -188,7 +279,7 @@ function createRepository(db) {
     addMember(m) {
       q.insertMember.run(
         m.id, m.householdId, m.name, m.role, m.color, m.access, m.isManager ? 1 : 0,
-        m.inviteCode ?? null, m.contact ?? null, m.joined ? nowIso() : null, nowIso(),
+        m.inviteCode ?? null, m.inviteExpiresAt ?? null, m.contact ?? null, m.joined ? nowIso() : null, nowIso(),
       );
       return repo.getMember(m.id);
     },
@@ -204,19 +295,36 @@ function createRepository(db) {
       return r ? memberFromRow(r) : null;
     },
     updateMember(id, m) {
-      q.updateMember.run(m.name, m.role, m.color, m.access, m.contact ?? null, id);
+      q.updateMember.run(m.name, m.role, m.color, m.access, m.isManager ? 1 : 0, m.contact ?? null, id);
       return repo.getMember(id);
     },
-    setInviteCode(id, code) {
-      q.setInviteCode.run(code, id);
+    countManagers(householdId) {
+      return q.countManagers.get(householdId).n;
+    },
+    /** code = null clears the invite (used when a code is spent). */
+    setInviteCode(id, code, expiresAt = null) {
+      q.setInviteCode.run(code, expiresAt, id);
+    },
+    setFeedToken(id, token) {
+      q.setFeedToken.run(token, id);
+    },
+    memberByFeedToken(token) {
+      const r = q.memberByFeedToken.get(token);
+      return r ? memberFromRow(r) : null;
     },
     markJoined(id) {
       q.markJoined.run(nowIso(), id);
     },
     removeMember(id) {
+      const member = repo.getMember(id);
+      if (!member) return;
       repo.transaction(() => {
         q.clearResponsible.run(id);
-        q.deleteMember.run(id);
+        for (const row of q.itemsMentioning.all(member.householdId, `%${id}%`, id, id)) {
+          const forIds = safeJson(row.for_ids, []).filter((x) => x !== id);
+          q.rewriteItemPeople.run(JSON.stringify(forIds), row.done_by === id ? null : row.done_by, row.created_by === id ? null : row.created_by, row.id);
+        }
+        q.deleteMember.run(id); // sessions and push subscriptions cascade
       });
     },
 
@@ -242,9 +350,10 @@ function createRepository(db) {
     addItem(it) {
       const now = nowIso();
       q.insertItem.run(
-        it.id, it.householdId, it.kind, it.title, it.date, it.time, it.endTime, it.timeLabel, it.location,
-        JSON.stringify(it.forIds || []), it.responsibleId, it.remind || 'none', it.notes ?? null,
-        it.done ? 1 : 0, it.doneAt ?? null, it.doneBy ?? null, it.source ?? null, it.createdBy ?? null, now, now,
+        it.id, it.householdId, it.kind, it.title, it.date ?? null, it.time ?? null, it.endTime ?? null, it.timeLabel ?? null, it.location ?? null,
+        JSON.stringify(it.forIds || []), it.responsibleId ?? null, it.remind || 'none', it.notes ?? null,
+        it.done ? 1 : 0, it.doneAt ?? null, it.doneBy ?? null, it.source ?? null, it.createdBy ?? null,
+        it.repeat || 'none', it.repeatUntil ?? null, JSON.stringify(it.skipDates || []), JSON.stringify(it.doneDates || []), now, now,
       );
       return repo.getItem(it.id);
     },
@@ -257,14 +366,38 @@ function createRepository(db) {
     },
     updateItem(id, it) {
       q.updateItem.run(
-        it.kind, it.title, it.date, it.time, it.endTime, it.timeLabel, it.location, JSON.stringify(it.forIds || []),
-        it.responsibleId, it.remind || 'none', it.notes ?? null, it.done ? 1 : 0, it.doneAt ?? null, it.doneBy ?? null,
+        it.kind, it.title, it.date ?? null, it.time ?? null, it.endTime ?? null, it.timeLabel ?? null, it.location ?? null, JSON.stringify(it.forIds || []),
+        it.responsibleId ?? null, it.remind || 'none', it.notes ?? null, it.done ? 1 : 0, it.doneAt ?? null, it.doneBy ?? null,
+        it.repeat || 'none', it.repeatUntil ?? null, JSON.stringify(it.skipDates || []), JSON.stringify(it.doneDates || []),
         nowIso(), id,
       );
       return repo.getItem(id);
     },
     removeItem(id) {
       q.deleteItem.run(id);
+    },
+
+    // Push subscriptions and the "already sent" log
+    savePushSubscription({ endpoint, memberId, p256dh, auth, userAgent }) {
+      q.upsertPush.run(endpoint, memberId, p256dh, auth, userAgent ?? null, nowIso());
+    },
+    deletePushSubscription(endpoint) {
+      q.deletePush.run(endpoint);
+    },
+    pushSubscriptionsFor(memberId) {
+      return q.pushForMember.all(memberId).map((r) => ({ endpoint: r.endpoint, keys: { p256dh: r.p256dh, auth: r.auth } }));
+    },
+    hasPushSubscription(memberId) {
+      return q.pushCountForMember.get(memberId).n > 0;
+    },
+    wasSent(key) {
+      return Boolean(q.wasSent.get(key));
+    },
+    markSent(key) {
+      q.markSent.run(key, nowIso());
+    },
+    pruneSent(olderThanIso) {
+      q.pruneSent.run(olderThanIso);
     },
 
     close() {

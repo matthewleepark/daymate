@@ -13,8 +13,21 @@ export function isInvolved(viewer, item) {
 
 export function canSeeItem(viewer, item) {
   if (viewer.access === 'everything') return true;
-  if (viewer.access === 'helper') return item.kind === 'pickup' || isInvolved(viewer, item);
+  // Helpers (grandparents, sitters) see the pickups they are doing and anything they are part of.
   return isInvolved(viewer, item);
+}
+
+/**
+ * What a non-manager may put into an item they create or edit.
+ * Children ("own") may only plan for themselves and cannot create pickups.
+ * Returns an error code, or null when the item is fine.
+ */
+export function itemWriteProblem(viewer, item) {
+  if (viewer.access !== 'own') return null;
+  if (item.kind === 'pickup') return 'not_allowed';
+  if (item.forIds.some((id) => id !== viewer.id)) return 'not_allowed';
+  if (item.responsibleId && item.responsibleId !== viewer.id) return 'not_allowed';
+  return null;
 }
 
 /** Change the details of an item (title, time, people...). */
@@ -37,19 +50,24 @@ export function canManageFamily(viewer) {
 export function memberView(viewer, member) {
   const self = viewer.id === member.id;
   const manager = canManageFamily(viewer);
-  return {
+  const view = {
     id: member.id,
     name: member.name,
     role: member.role,
     color: member.color,
-    access: member.access,
     isManager: member.isManager,
     joined: member.joined,
-    invited: Boolean(member.inviteCode),
-    // Invite codes and contact details are only shown to managers (and to the person themselves).
-    inviteCode: manager || self ? member.inviteCode : undefined,
-    contact: manager ? member.contact : undefined,
   };
+  if (self) view.feedToken = member.feedToken;
+  if (manager || self) {
+    // Access levels, invite codes and contact details are for managers (and the person themselves).
+    view.access = member.access;
+    view.invited = Boolean(member.inviteCode);
+    view.inviteCode = member.inviteCode;
+    view.inviteExpiresAt = member.inviteExpiresAt;
+  }
+  if (manager) view.contact = member.contact;
+  return view;
 }
 
 function itemView(item) {
@@ -60,7 +78,7 @@ function itemView(item) {
 /** Everything one person is allowed to see, ready to send to the app. */
 export function snapshotFor(viewer, household, members, items) {
   return {
-    household: { id: household.id, name: household.name, checkinTime: household.checkinTime },
+    household: { id: household.id, name: household.name, checkinTime: household.checkinTime, timeZone: household.timeZone, language: household.language },
     members: members.map((m) => memberView(viewer, m)),
     items: items.filter((it) => canSeeItem(viewer, it)).map(itemView),
     meId: viewer.id,

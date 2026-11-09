@@ -14,6 +14,9 @@ import { randomBytes, createHash } from 'node:crypto';
 
 export const SESSION_COOKIE = 'dm_session';
 export const SESSION_DAYS = 30;
+export const INVITE_DAYS = 7;        // an invite code works for a week, once
+export const DEVICE_LINK_MINUTES = 10; // "use on another device" codes are short-lived
+export const CSRF_HEADER = 'x-daymate';
 
 export function newToken() {
   return randomBytes(32).toString('base64url');
@@ -68,21 +71,50 @@ export function clearedSessionCookie({ secure }) {
 }
 
 /**
- * Allows `max` attempts per key (for example an IP address) in a sliding
- * window. Used on the join endpoint so nobody can guess invite codes.
+ * Sliding-window counter per key (an IP address, a member id, a code...).
+ *   allow(key)  -> true if under the limit; counts one attempt
+ *   blocked(key) -> true if the key is over the limit (counts nothing)
+ *   record(key)  -> counts one attempt without checking
+ * Used for sign-in guesses (count failures only), AI calls and sign-ups.
  */
 export function createRateLimiter({ windowMs, max }) {
   const hits = new Map();
-  return function allow(key) {
+  const recent = (key, now) => (hits.get(key) || []).filter((t) => now - t < windowMs);
+  const prune = () => {
+    if (hits.size <= 10_000) return;
     const now = Date.now();
-    const recent = (hits.get(key) || []).filter((t) => now - t < windowMs);
-    if (recent.length >= max) {
-      hits.set(key, recent);
-      return false;
-    }
-    recent.push(now);
-    hits.set(key, recent);
-    if (hits.size > 10_000) hits.clear(); // keep memory bounded
-    return true;
+    for (const [k, v] of hits) if (!v.some((t) => now - t < windowMs)) hits.delete(k);
   };
+  return {
+    blocked(key) {
+      return recent(key, Date.now()).length >= max;
+    },
+    record(key) {
+      const now = Date.now();
+      const list = recent(key, now);
+      list.push(now);
+      hits.set(key, list);
+      prune();
+    },
+    allow(key) {
+      if (this.blocked(key)) return false;
+      this.record(key);
+      return true;
+    },
+  };
+}
+
+/** The address to rate-limit by. Honour X-Forwarded-For only when TRUST_PROXY=1. */
+export function clientAddress(req, trustProxy) {
+  if (trustProxy) {
+    const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    if (fwd) return fwd;
+  }
+  return req.socket.remoteAddress || 'unknown';
+}
+
+/** Is this request on HTTPS (directly, or via a trusted proxy)? */
+export function isSecureRequest(req, trustProxy) {
+  if (req.socket.encrypted) return true;
+  return trustProxy && String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
 }

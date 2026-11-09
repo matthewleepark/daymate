@@ -19,7 +19,8 @@
   --sand-deep: #8a5a2b;
   --ink: #2e3430;
   --ink-2: #565e58;
-  --ink-3: #8a918b;
+  --ink-3: #666d67;   /* 4.7:1 on cream: readable as text */
+  --border: #928a7d;  /* 3:1 on cream and paper: visible control borders (WCAG 1.4.11) */
   --line: #e4ded2;
   --line-2: #d3ccbd;
   --clay: #a6472f;
@@ -171,7 +172,7 @@ svg { flex: none; }
 .btn-block { width: 100%; }
 .btn-primary { background: var(--ink); color: var(--paper); box-shadow: 0 6px 16px rgb(46 52 48 / 0.18); }
 .btn-primary:hover { background: #1f2421; }
-.btn-secondary { background: var(--paper); border-color: var(--line-2); color: var(--ink); }
+.btn-secondary { background: var(--paper); border-color: var(--border); color: var(--ink); }
 .btn-secondary:hover { border-color: var(--ink-3); }
 .btn-soft { background: var(--sage-soft); color: var(--ink); }
 .btn-soft:hover { background: #d3e0cf; }
@@ -235,7 +236,7 @@ svg { flex: none; }
   width: 100%;
   min-height: 3.2rem;
   padding: 0.65rem 0.95rem;
-  border: 2px solid var(--line-2);
+  border: 2px solid var(--border);
   border-radius: var(--r);
   background: var(--paper);
   font-size: 1.06rem;
@@ -274,7 +275,7 @@ svg { flex: none; }
   gap: 0.45rem;
   min-height: 2.9rem;
   padding: 0.45rem 1rem;
-  border: 2px solid var(--line-2);
+  border: 2px solid var(--border);
   border-radius: 999px;
   background: var(--paper);
   font-weight: 700;
@@ -803,7 +804,7 @@ button.chip { cursor: pointer; }
   place-items: center;
   width: 1.95rem;
   height: 1.95rem;
-  border: 2.5px solid var(--ink-3);
+  border: 2.5px solid var(--border);
   border-radius: 999px;
   color: transparent;
   transition: background-color 0.2s, border-color 0.2s, transform 0.2s;
@@ -856,6 +857,21 @@ button.chip { cursor: pointer; }
 .tone-sage { background: var(--sage-soft); }
 .tone-sand { background: var(--sand-soft); }
 .tone-sky { background: var(--k-appointment); }
+
+.nudge {
+  display: flex;
+  gap: 0.9rem;
+  align-items: flex-start;
+  margin-block-start: 0.9rem;
+  padding: 1rem 1.1rem;
+  border-radius: var(--r-xl);
+  background: var(--paper);
+  box-shadow: var(--shadow-sm);
+}
+.nudge-icon { display: grid; place-items: center; flex: none; width: 2.8rem; height: 2.8rem; border-radius: 999px; background: var(--sand-soft); color: var(--sand-deep); }
+.nudge h2 { font-size: 1.1rem; margin-block-end: 0.2rem; }
+.nudge p { color: var(--ink-2); font-size: 0.95rem; }
+.nudge-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-block-start: 0.7rem; }
 
 .welcome-card {
   margin-block-start: 1.4rem;
@@ -1278,7 +1294,7 @@ details.group[open] summary .icon { transform: rotate(180deg); }
   grid-template-columns: 2.4rem 1fr;
   gap: 0.15rem 0.75rem;
   padding: 0.85rem 0.95rem;
-  border: 2px solid var(--line-2);
+  border: 2px solid var(--border);
   border-radius: var(--r-lg);
   background: var(--paper);
 }

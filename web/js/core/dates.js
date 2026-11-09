@@ -100,3 +100,70 @@ export function compareItems(a, b) {
   if (ma !== mb) return ma - mb;
   return a.title.localeCompare(b.title);
 }
+
+// ---------- repeating items ----------
+
+/**
+ * Does a repeating item happen on this day?
+ * repeat: 'none' | 'daily' | 'weekdays' | 'weekly' (same weekday as item.date)
+ */
+export function occursOn(item, iso) {
+  if (!item.date) return false;
+  const repeat = item.repeat || 'none';
+  if (repeat === 'none') return item.date === iso;
+  if (iso < item.date) return false;
+  if (item.repeatUntil && iso > item.repeatUntil) return false;
+  if ((item.skipDates || []).includes(iso)) return false;
+  if (repeat === 'daily') return true;
+  const wd = weekdayOf(iso);
+  if (repeat === 'weekdays') return wd >= 1 && wd <= 5;
+  return wd === weekdayOf(item.date);
+}
+
+/**
+ * The copy of an item for one day. For repeating items, `done` comes from
+ * doneDates, and `occurrenceDate` says which day this copy is.
+ */
+export function occurrence(item, iso) {
+  if ((item.repeat || 'none') === 'none') return item;
+  return {
+    ...item,
+    date: iso,
+    occurrenceDate: iso,
+    seriesDate: item.date,
+    done: (item.doneDates || []).includes(iso),
+  };
+}
+
+/** Every occurrence of every item between two days (inclusive), one entry per day. */
+export function expandItems(items, from, to) {
+  const out = [];
+  for (const item of items) {
+    if (!item.date) {
+      out.push(item); // undated items are kept as they are
+      continue;
+    }
+    if ((item.repeat || 'none') === 'none') {
+      if (item.date >= from && item.date <= to) out.push(item);
+      continue;
+    }
+    const start = item.date > from ? item.date : from;
+    const end = item.repeatUntil && item.repeatUntil < to ? item.repeatUntil : to;
+    for (let d = start; d <= end; d = addDays(d, 1)) {
+      if (occursOn(item, d)) out.push(occurrence(item, d));
+    }
+  }
+  return out;
+}
+
+/** The next day on or after `from` when the item happens, or null. */
+export function nextOccurrence(item, from, horizonDays = 400) {
+  if (!item.date) return null;
+  if ((item.repeat || 'none') === 'none') return item.date >= from ? item.date : null;
+  let d = item.date > from ? item.date : from;
+  for (let i = 0; i < horizonDays; i++, d = addDays(d, 1)) {
+    if (item.repeatUntil && d > item.repeatUntil) return null;
+    if (occursOn(item, d)) return d;
+  }
+  return null;
+}

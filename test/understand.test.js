@@ -116,3 +116,41 @@ test('answered or skipped questions disappear', () => {
   p.skip = { date: true };
   assert.deepEqual(openQuestions(p), []);
 });
+
+test('repeats: "every Tuesday", "Thursdays", "every day", "weekdays"', () => {
+  const weekly = read('Soccer practice every Tuesday at 4:30');
+  assert.equal(weekly.repeat, 'weekly');
+  assert.equal(weekly.date, '2026-11-10');
+  assert.ok(!weekly.guessed.includes('date'), 'a repeat is a fact, not a guess');
+  assert.equal(read('Emma has piano on Thursdays at 5pm').repeat, 'weekly');
+  assert.equal(read("Tuesday's dentist appointment at 3pm").repeat, 'none', 'a possessive is not a repeat');
+  const daily = read('Take out the trash every day');
+  assert.equal(daily.repeat, 'daily');
+  assert.equal(daily.date, today);
+  const weekdays = read('School drop-off on weekdays at 8:15am');
+  assert.equal(weekdays.repeat, 'weekdays');
+  assert.equal(weekdays.date, '2026-11-09', 'starts on the next weekday');
+});
+
+test('sentences from the independent review', () => {
+  const ask = read('James, can you pick up Emma from soccer at 6?');
+  assert.equal(ask.kind, 'pickup');
+  assert.equal(ask.responsibleId, 'james');
+  assert.deepEqual(ask.forIds, ['emma']);
+  const pair = read('Emma and Leo have early dismissal at 1 on Friday');
+  assert.deepEqual(pair.forIds.sort(), ['emma', 'leo']);
+  assert.equal(pair.title, 'Early dismissal');
+  const state = read('James is working late on Thursday');
+  assert.deepEqual(state.forIds, ['james']);
+  assert.equal(state.responsibleId, null);
+  const range = read('Swim meet from 8am to noon Saturday');
+  assert.equal(range.time, '08:00');
+  assert.equal(range.endTime, '12:00');
+  assert.equal(range.title, 'Swim meet');
+  const house = read("Emma has a sleepover at Mia's house on Friday night");
+  assert.equal(house.location, "Mia's house");
+  assert.equal(house.title, 'Sleepover');
+  assert.equal(read('Book a haircut for Emma before the 20th').kind, 'task');
+  assert.equal(read('Sign Leo up for basketball by December 1st').kind, 'task');
+  assert.ok(read('Grandma Rose is coming over for dinner on Sunday').guessed.includes('date'), 'today is Sunday: ambiguous');
+});

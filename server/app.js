@@ -9,16 +9,18 @@
 
 import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, randomBytes } from 'node:crypto';
 
 import {
-  SESSION_COOKIE, SESSION_DAYS, newToken, hashToken, newInviteCode, normalizeInviteCode,
-  parseCookies, sessionCookie, clearedSessionCookie, createRateLimiter,
+  SESSION_COOKIE, SESSION_DAYS, INVITE_DAYS, DEVICE_LINK_MINUTES, CSRF_HEADER, newToken, hashToken, newInviteCode, normalizeInviteCode,
+  parseCookies, sessionCookie, clearedSessionCookie, createRateLimiter, clientAddress, isSecureRequest,
 } from './auth.js';
-import { canSeeItem, canEditItem, canMarkDone, canManageFamily, snapshotFor } from './permissions.js';
+import { canSeeItem, canEditItem, canMarkDone, canManageFamily, itemWriteProblem, snapshotFor } from './permissions.js';
 import { AssistantError } from './assistant.js';
-import { ROLES, ACCESS, COLORS, defaultAccess, nextColor, sanitizeItem, itemProblems } from '../web/js/core/family.js';
+import { buildCalendar } from './ics.js';
+import { ROLES, ACCESS, COLORS, defaultAccess, isManagerFor, nextColor, sanitizeItem, itemProblems } from '../web/js/core/family.js';
 import { isValidISODate, isValidTime, todayISO } from '../web/js/core/dates.js';
+import { localNow } from './notify.js';
 import { buildSampleFamily } from '../web/js/core/sample.js';
 
 export class HttpError extends Error {
@@ -91,10 +93,34 @@ function cleanText(value, max) {
   return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '';
 }
 
-export function createApp({ repo, assistant, webRoot, secureCookies = false, log = console }) {
+const AI_DAILY_LIMIT = 150; // AI readings per household per day (cost cap)
+
+const LANGUAGES = ['en', 'es'];
+
+function cleanTimeZone(value) {
+  if (typeof value !== 'string' || value.length > 60) return null;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value });
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+export function createApp({
+  repo, assistant, pusher = { enabled: false, publicKey: null }, webRoot,
+  secureCookies = false, trustProxy = false, publicOrigin = null, log = console,
+}) {
   const root = resolve(webRoot);
-  const joinLimiter = createRateLimiter({ windowMs: 15 * 60_000, max: 20 });
-  const aiLimiter = createRateLimiter({ windowMs: 60_000, max: 20 });
+  // Sign-in guessing: only failures count. Per address, per code, and for the whole server.
+  const joinByAddress = createRateLimiter({ windowMs: 15 * 60_000, max: 20 });
+  const joinByCode = createRateLimiter({ windowMs: 60 * 60_000, max: 10 });
+  const joinGlobal = createRateLimiter({ windowMs: 60_000, max: 300 });
+  const signupLimiter = createRateLimiter({ windowMs: 60 * 60_000, max: 30 });
+  const aiLimiter = createRateLimiter({ windowMs: 60_000, max: 10 });
+  const aiDaily = createRateLimiter({ windowMs: 24 * 60 * 60_000, max: AI_DAILY_LIMIT });
+
+  const secureFor = (req) => secureCookies || isSecureRequest(req, trustProxy);
 
   // ---------- helpers ----------
 
@@ -105,11 +131,21 @@ export function createApp({ repo, assistant, webRoot, secureCookies = false, log
     }
   }
 
-  function startSession(res, memberId) {
+  function startSession(req, res, memberId) {
     const token = newToken();
     const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400_000).toISOString();
     repo.createSession(hashToken(token), memberId, expiresAt);
-    res.setHeader('Set-Cookie', sessionCookie(token, { secure: secureCookies }));
+    res.setHeader('Set-Cookie', sessionCookie(token, { secure: secureFor(req) }));
+  }
+
+  function inviteExpiry(minutes) {
+    return new Date(Date.now() + minutes * 60_000).toISOString();
+  }
+
+  /** Refuse a change that would leave the family without anyone in charge. */
+  function assertManagersRemain(householdId, exceptId, becomingManager) {
+    const managers = repo.listMembers(householdId).filter((m) => m.isManager && m.id !== exceptId).length;
+    if (managers + (becomingManager ? 1 : 0) === 0) throw new HttpError(400, 'last_manager');
   }
 
   function currentMember(req) {
@@ -145,8 +181,9 @@ export function createApp({ repo, assistant, webRoot, secureCookies = false, log
   }
 
   function understandingContext(viewer, body) {
+    const household = repo.getHousehold(viewer.householdId);
     return {
-      today: isValidISODate(body.today) ? body.today : todayISO(),
+      today: isValidISODate(body.today) ? body.today : localNow(household.timeZone).date,
       members: repo.listMembers(viewer.householdId).map(({ id, name, role }) => ({ id, name, role })),
       meId: viewer.id,
       locale: cleanText(body.locale, 20) || 'en-US',
@@ -156,15 +193,21 @@ export function createApp({ repo, assistant, webRoot, secureCookies = false, log
 
   // ---------- route handlers ----------
 
-  const health = ({ res }) => send(res, 200, { ok: true, ai: assistant.ai });
+  const health = ({ res }) => send(res, 200, { ok: true, ai: assistant.ai, push: pusher.enabled });
 
-  function createHousehold({ res, body }) {
+  function createHousehold({ req, res, body }) {
+    if (!signupLimiter.allow(clientAddress(req, trustProxy))) throw new HttpError(429, 'too_many_tries');
     const meName = cleanText(body.me?.name, 40);
     if (!meName) throw new HttpError(400, 'name_required');
     const householdId = randomUUID();
     const meId = randomUUID();
     repo.transaction(() => {
-      repo.createHousehold({ id: householdId, name: cleanText(body.householdName, 60) || 'Our family' });
+      repo.createHousehold({
+        id: householdId,
+        name: cleanText(body.householdName, 60) || 'Our family',
+        timeZone: cleanTimeZone(body.timeZone) || 'UTC',
+        language: LANGUAGES.includes(body.language) ? body.language : 'en',
+      });
       const added = [];
       const me = {
         id: meId, householdId, name: meName,
@@ -182,19 +225,21 @@ export function createApp({ repo, assistant, webRoot, secureCookies = false, log
         const member = {
           id: randomUUID(), householdId, name, role, access,
           color: nextColor(added),
-          isManager: access === 'everything' && role === 'parent',
+          isManager: isManagerFor(role, access),
           inviteCode: p.invite ? uniqueInviteCode() : null,
+          inviteExpiresAt: p.invite ? inviteExpiry(INVITE_DAYS * 24 * 60) : null,
           contact: cleanText(p.contact, 120) || null,
         };
         repo.addMember(member);
         added.push(member);
       }
     });
-    startSession(res, meId);
+    startSession(req, res, meId);
     send(res, 201, { snapshot: snapshot(repo.getMember(meId)) });
   }
 
-  function createSampleHousehold({ res, body }) {
+  function createSampleHousehold({ req, res, body }) {
+    if (!signupLimiter.allow(clientAddress(req, trustProxy))) throw new HttpError(429, 'too_many_tries');
     const sample = buildSampleFamily(isValidISODate(body.today) ? body.today : todayISO());
     const ids = new Map();
     const idFor = (id) => {
@@ -204,11 +249,16 @@ export function createApp({ repo, assistant, webRoot, secureCookies = false, log
     };
     const householdId = randomUUID();
     repo.transaction(() => {
-      repo.createHousehold({ id: householdId, name: sample.household.name, checkinTime: sample.household.checkinTime });
+      repo.createHousehold({
+        id: householdId, name: sample.household.name, checkinTime: sample.household.checkinTime,
+        timeZone: cleanTimeZone(body.timeZone) || 'UTC', language: LANGUAGES.includes(body.language) ? body.language : 'en',
+      });
       for (const m of sample.members) {
+        const invited = m.id !== sample.meId && m.role !== 'child';
         repo.addMember({
-          ...m, id: idFor(m.id), householdId,
-          inviteCode: m.id !== sample.meId && m.role !== 'child' ? uniqueInviteCode() : null,
+          ...m, id: idFor(m.id), householdId, isManager: isManagerFor(m.role, m.access),
+          inviteCode: invited ? uniqueInviteCode() : null,
+          inviteExpiresAt: invited ? inviteExpiry(INVITE_DAYS * 24 * 60) : null,
         });
       }
       for (const it of sample.items) {
@@ -220,7 +270,7 @@ export function createApp({ repo, assistant, webRoot, secureCookies = false, log
       }
     });
     const meId = idFor(sample.meId);
-    startSession(res, meId);
+    startSession(req, res, meId);
     send(res, 201, { snapshot: snapshot(repo.getMember(meId)) });
   }
 
@@ -231,13 +281,15 @@ export function createApp({ repo, assistant, webRoot, secureCookies = false, log
     repo.updateHousehold(household.id, {
       name: cleanText(body.name, 60) || household.name,
       checkinTime: isValidTime(body.checkinTime) ? body.checkinTime : household.checkinTime,
+      timeZone: cleanTimeZone(body.timeZone) || household.timeZone,
+      language: LANGUAGES.includes(body.language) ? body.language : household.language,
     });
     send(res, 200, { snapshot: snapshot(viewer) });
   }
 
-  function deleteHousehold({ res, viewer }) {
+  function deleteHousehold({ req, res, viewer }) {
     repo.deleteHousehold(viewer.householdId);
-    send(res, 200, { deleted: true }, { 'Set-Cookie': clearedSessionCookie({ secure: secureCookies }) });
+    send(res, 200, { deleted: true }, { 'Set-Cookie': clearedSessionCookie({ secure: secureFor(req) }) });
   }
 
   function exportHousehold({ res, viewer }) {
@@ -245,27 +297,45 @@ export function createApp({ repo, assistant, webRoot, secureCookies = false, log
     const data = {
       exportedAt: new Date().toISOString(),
       household,
-      members: repo.listMembers(household.id).map(({ householdId, ...m }) => m),
+      // Codes are credentials: never put them in a file that gets emailed around.
+      members: repo.listMembers(household.id).map(({ householdId, inviteCode, inviteExpiresAt, feedToken, ...m }) => m),
       items: repo.listItems(household.id).map(({ householdId, ...it }) => it),
     };
     send(res, 200, data, { 'Content-Disposition': 'attachment; filename="daymate-family-export.json"' });
   }
 
   function join({ req, res, body }) {
-    const ip = req.socket.remoteAddress || 'unknown';
-    if (!joinLimiter(ip)) throw new HttpError(429, 'too_many_tries');
+    const address = clientAddress(req, trustProxy);
+    if (joinByAddress.blocked(address) || joinGlobal.blocked('all')) throw new HttpError(429, 'too_many_tries');
     const code = normalizeInviteCode(body.code);
+    if (code && joinByCode.blocked(code)) throw new HttpError(429, 'too_many_tries');
     const member = code && repo.memberByInviteCode(code);
-    if (!member) throw new HttpError(404, 'code_not_found');
+    const expired = member && member.inviteExpiresAt && member.inviteExpiresAt < new Date().toISOString();
+    if (!member || expired) {
+      // Only wrong guesses count against the limits.
+      joinByAddress.record(address);
+      joinGlobal.record('all');
+      if (code) joinByCode.record(code);
+      if (expired) repo.setInviteCode(member.id, null);
+      throw new HttpError(expired ? 410 : 404, expired ? 'code_expired' : 'code_not_found');
+    }
+    // A code works once. The manager can make a new one any time.
+    repo.setInviteCode(member.id, null);
     repo.markJoined(member.id);
-    startSession(res, member.id);
+    startSession(req, res, member.id);
     send(res, 200, { snapshot: snapshot(repo.getMember(member.id)) });
   }
 
   function logout({ req, res }) {
     const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
     if (token) repo.deleteSession(hashToken(token));
-    send(res, 200, { ok: true }, { 'Set-Cookie': clearedSessionCookie({ secure: secureCookies }) });
+    send(res, 200, { ok: true }, { 'Set-Cookie': clearedSessionCookie({ secure: secureFor(req) }) });
+  }
+
+  /** Sign out of every device (including this one). */
+  function logoutEverywhere({ req, res, viewer }) {
+    repo.deleteSessionsForMember(viewer.id);
+    send(res, 200, { ok: true }, { 'Set-Cookie': clearedSessionCookie({ secure: secureFor(req) }) });
   }
 
   function addMember({ res, body, viewer }) {
@@ -277,8 +347,9 @@ export function createApp({ repo, assistant, webRoot, secureCookies = false, log
     repo.addMember({
       id, householdId: viewer.householdId, name, role, access,
       color: nextColor(repo.listMembers(viewer.householdId)),
-      isManager: access === 'everything' && role === 'parent',
+      isManager: isManagerFor(role, access),
       inviteCode: body.invite ? uniqueInviteCode() : null,
+      inviteExpiresAt: body.invite ? inviteExpiry(INVITE_DAYS * 24 * 60) : null,
       contact: cleanText(body.contact, 120) || null,
     });
     send(res, 201, { snapshot: snapshot(viewer), memberId: id });
@@ -286,29 +357,42 @@ export function createApp({ repo, assistant, webRoot, secureCookies = false, log
 
   function updateMember({ res, body, viewer, params }) {
     const member = familyMember(viewer, params.id);
-    const role = ROLES.includes(body.role) ? body.role : member.role;
-    // Nobody can lower their own access, so a family can never lock itself out.
-    const access = member.id === viewer.id ? member.access : ACCESS.includes(body.access) ? body.access : member.access;
+    // Nobody can change their own role or access, so a family can never lock itself out.
+    const self = member.id === viewer.id;
+    const role = !self && ROLES.includes(body.role) ? body.role : member.role;
+    const access = !self && ACCESS.includes(body.access) ? body.access : member.access;
+    const isManager = isManagerFor(role, access);
+    if (member.isManager && !isManager) assertManagersRemain(viewer.householdId, member.id, false);
     repo.updateMember(member.id, {
       name: cleanText(body.name, 40) || member.name,
       role,
       access,
+      isManager,
       color: COLORS.includes(body.color) ? body.color : member.color,
       contact: body.contact === undefined ? member.contact : cleanText(body.contact, 120) || null,
     });
     send(res, 200, { snapshot: snapshot(viewer) });
   }
 
+  /**
+   * Make (or re-make) an invite code. For someone else it lasts a week; for
+   * yourself ("use Daymate on another device") only ten minutes.
+   */
   function inviteMember({ res, body, viewer, params }) {
     const member = familyMember(viewer, params.id);
-    if (!member.inviteCode || body.newCode === true) repo.setInviteCode(member.id, uniqueInviteCode());
+    const stillValid = member.inviteCode && (!member.inviteExpiresAt || member.inviteExpiresAt > new Date().toISOString());
+    if (!stillValid || body.newCode === true) {
+      const minutes = member.id === viewer.id ? DEVICE_LINK_MINUTES : INVITE_DAYS * 24 * 60;
+      repo.setInviteCode(member.id, uniqueInviteCode(), inviteExpiry(minutes));
+    }
     send(res, 200, { snapshot: snapshot(viewer), memberId: member.id });
   }
 
   function removeMember({ res, viewer, params }) {
     const member = familyMember(viewer, params.id);
     if (member.id === viewer.id) throw new HttpError(400, 'cannot_remove_self');
-    repo.removeMember(member.id); // their sessions are deleted with them
+    if (member.isManager) assertManagersRemain(viewer.householdId, member.id, false);
+    repo.removeMember(member.id); // their sessions and devices are deleted with them
     send(res, 200, { snapshot: snapshot(viewer) });
   }
 
@@ -317,6 +401,8 @@ export function createApp({ repo, assistant, webRoot, secureCookies = false, log
     const item = sanitizeItem(body, memberIds);
     const problems = itemProblems(item);
     if (problems.length) throw new HttpError(400, 'invalid_item', problems.join(','));
+    const writeProblem = itemWriteProblem(viewer, item);
+    if (writeProblem) throw new HttpError(403, writeProblem);
     const id = randomUUID();
     repo.addItem({
       ...item, id, householdId: viewer.householdId, createdBy: viewer.id,
@@ -328,7 +414,8 @@ export function createApp({ repo, assistant, webRoot, secureCookies = false, log
   function updateItem({ res, body, viewer, params }) {
     const existing = visibleItem(viewer, params.id);
     const keys = Object.keys(body);
-    const onlyDone = keys.length > 0 && keys.every((k) => k === 'done');
+    // { done, date } ticks one day of a repeating item; { done } alone ticks a normal item.
+    const onlyDone = keys.length > 0 && keys.every((k) => k === 'done' || k === 'date');
     const allowed = onlyDone ? canMarkDone(viewer, existing) : canEditItem(viewer, existing);
     if (!allowed) throw new HttpError(403, 'not_allowed');
 
@@ -338,11 +425,18 @@ export function createApp({ repo, assistant, webRoot, secureCookies = false, log
       const merged = sanitizeItem({ ...existing, ...body }, memberIds);
       const problems = itemProblems(merged);
       if (problems.length) throw new HttpError(400, 'invalid_item', problems.join(','));
+      const writeProblem = itemWriteProblem(viewer, merged);
+      if (writeProblem) throw new HttpError(403, writeProblem);
       next = { ...existing, ...merged };
     }
     if ('done' in body) {
       const done = body.done === true;
-      if (done !== existing.done) {
+      if (existing.repeat !== 'none' && isValidISODate(body.date)) {
+        const set = new Set(existing.doneDates);
+        if (done) set.add(body.date);
+        else set.delete(body.date);
+        next.doneDates = [...set].sort();
+      } else if (done !== existing.done) {
         next.done = done;
         next.doneAt = done ? new Date().toISOString() : null;
         next.doneBy = done ? viewer.id : null;
@@ -352,17 +446,88 @@ export function createApp({ repo, assistant, webRoot, secureCookies = false, log
     send(res, 200, { snapshot: snapshot(viewer) });
   }
 
-  function removeItem({ res, viewer, params }) {
+  function removeItem({ res, viewer, params, url }) {
     const existing = visibleItem(viewer, params.id);
     if (!canEditItem(viewer, existing)) throw new HttpError(403, 'not_allowed');
-    repo.removeItem(existing.id);
+    const onlyDate = url.searchParams.get('date');
+    if (onlyDate && existing.repeat !== 'none' && isValidISODate(onlyDate)) {
+      // Remove just this one day of a repeating item.
+      const skipDates = [...new Set([...existing.skipDates, onlyDate])].sort();
+      repo.updateItem(existing.id, { ...existing, skipDates });
+    } else {
+      repo.removeItem(existing.id);
+    }
     send(res, 200, { snapshot: snapshot(viewer) });
+  }
+
+  // ---------- push notifications ----------
+
+  const pushKey = ({ res }) => send(res, 200, { enabled: pusher.enabled, publicKey: pusher.publicKey });
+
+  function pushSubscribe({ req, res, body, viewer }) {
+    if (!pusher.enabled) throw new HttpError(503, 'push_off');
+    const sub = body.subscription || {};
+    const endpoint = typeof sub.endpoint === 'string' && /^https:\/\//.test(sub.endpoint) ? sub.endpoint.slice(0, 1000) : null;
+    const p256dh = typeof sub.keys?.p256dh === 'string' ? sub.keys.p256dh.slice(0, 200) : null;
+    const auth = typeof sub.keys?.auth === 'string' ? sub.keys.auth.slice(0, 100) : null;
+    if (!endpoint || !p256dh || !auth) throw new HttpError(400, 'bad_subscription');
+    repo.savePushSubscription({ endpoint, memberId: viewer.id, p256dh, auth, userAgent: cleanText(req.headers['user-agent'], 200) });
+    send(res, 200, { ok: true });
+  }
+
+  function pushUnsubscribe({ res, body, viewer }) {
+    const endpoint = typeof body.endpoint === 'string' ? body.endpoint : '';
+    // A person may only remove their own device.
+    if (endpoint && repo.pushSubscriptionsFor(viewer.id).some((s) => s.endpoint === endpoint)) repo.deletePushSubscription(endpoint);
+    send(res, 200, { ok: true });
+  }
+
+  async function pushTest({ res, viewer }) {
+    if (!pusher.enabled) throw new HttpError(503, 'push_off');
+    const household = repo.getHousehold(viewer.householdId);
+    const es = household.language === 'es';
+    const delivered = await pusher.sendToMember(viewer.id, {
+      title: es ? 'Los recordatorios están activados' : 'Reminders are on',
+      body: es ? 'Daymate te avisará aquí.' : 'Daymate will remind you here.',
+      url: '#/today',
+      tag: 'test',
+    });
+    send(res, 200, { delivered });
+  }
+
+  // ---------- calendar feed ----------
+
+  function newFeedToken() {
+    for (;;) {
+      const token = randomBytes(24).toString('base64url');
+      if (!repo.memberByFeedToken(token)) return token;
+    }
+  }
+
+  function myFeed({ res, viewer, body }) {
+    if (!viewer.feedToken || body.newToken === true) repo.setFeedToken(viewer.id, newFeedToken());
+    send(res, 200, { token: repo.getMember(viewer.id).feedToken });
+  }
+
+  function calendarFeed({ res, params }) {
+    const member = repo.memberByFeedToken(params.token);
+    if (!member) throw new HttpError(404, 'not_found');
+    const household = repo.getHousehold(member.householdId);
+    const members = repo.listMembers(household.id);
+    const items = repo.listItems(household.id).filter((it) => canSeeItem(member, it));
+    const body = buildCalendar({ household, items, members, calendarName: `${household.name} · Daymate` });
+    res.writeHead(200, {
+      'Content-Type': 'text/calendar; charset=utf-8',
+      'Cache-Control': 'private, max-age=300',
+      'Content-Disposition': 'inline; filename="daymate.ics"',
+    });
+    res.end(body);
   }
 
   async function understand({ res, body, viewer }) {
     const text = cleanText(body.text, 500);
     if (!text) throw new HttpError(400, 'text_required');
-    if (!aiLimiter(viewer.id)) throw new HttpError(429, 'too_many_tries');
+    if (assistant.ai && (!aiLimiter.allow(viewer.id) || !aiDaily.allow(viewer.householdId))) throw new HttpError(429, 'too_many_tries');
     const result = await assistant.understandText(text, understandingContext(viewer, body));
     send(res, 200, result);
   }
@@ -371,7 +536,7 @@ export function createApp({ repo, assistant, webRoot, secureCookies = false, log
     const match = /^data:([\w/+.-]+);base64,([A-Za-z0-9+/=]+)$/.exec(String(body.image || ''));
     if (!match || !PHOTO_TYPES.includes(match[1])) throw new HttpError(400, 'photo_required');
     if (match[2].length > 7_000_000) throw new HttpError(413, 'photo_too_large');
-    if (!aiLimiter(viewer.id)) throw new HttpError(429, 'too_many_tries');
+    if (!aiLimiter.allow(viewer.id) || !aiDaily.allow(viewer.householdId)) throw new HttpError(429, 'too_many_tries');
     const result = await assistant.understandPhoto(
       { mediaType: match[1], data: match[2] },
       understandingContext(viewer, body),
@@ -387,6 +552,7 @@ export function createApp({ repo, assistant, webRoot, secureCookies = false, log
     ['POST', '/api/households/sample', createSampleHousehold, { open: true }],
     ['POST', '/api/join', join, { open: true }],
     ['POST', '/api/logout', logout, { open: true }],
+    ['POST', '/api/logout/all', logoutEverywhere],
     ['GET', '/api/me', me],
     ['PATCH', '/api/household', updateHousehold, { manager: true }],
     ['DELETE', '/api/household', deleteHousehold, { manager: true }],
@@ -400,13 +566,19 @@ export function createApp({ repo, assistant, webRoot, secureCookies = false, log
     ['DELETE', '/api/items/:id', removeItem],
     ['POST', '/api/understand', understand],
     ['POST', '/api/understand/photo', understandPhoto, { limit: 8_000_000 }],
+    ['GET', '/api/push/key', pushKey, { open: true }],
+    ['POST', '/api/push/subscribe', pushSubscribe],
+    ['POST', '/api/push/unsubscribe', pushUnsubscribe],
+    ['POST', '/api/push/test', pushTest],
+    ['POST', '/api/me/feed', myFeed],
+    ['GET', '/api/feed/:token.ics', calendarFeed, { open: true }],
   ];
   const routes = table.map(([method, path, handler, opts = {}]) => ({
     method,
     handler,
     ...opts,
     keys: [...path.matchAll(/:(\w+)/g)].map((m) => m[1]),
-    pattern: new RegExp(`^${path.replace(/:(\w+)/g, '([\\w-]+)')}$`),
+    pattern: new RegExp(`^${path.replace(/\./g, '\\.').replace(/:(\w+)/g, '([\\w-]+)')}$`),
   }));
 
   function matchRoute(method, pathname) {
@@ -423,9 +595,13 @@ export function createApp({ repo, assistant, webRoot, secureCookies = false, log
     return null;
   }
 
-  // Blocks other websites from making requests with this site's cookie (CSRF).
+  // Blocks other websites from making requests with this site's cookie (CSRF):
+  // every state-changing call must carry a custom header (a plain HTML form
+  // or cross-site fetch cannot add one), and an Origin header, when present,
+  // must match this site.
   function checkOrigin(req) {
     if (req.method === 'GET' || req.method === 'HEAD') return;
+    if (req.headers[CSRF_HEADER] !== '1') throw new HttpError(403, 'bad_origin');
     const origin = req.headers.origin;
     if (!origin) return;
     let host;
@@ -434,7 +610,10 @@ export function createApp({ repo, assistant, webRoot, secureCookies = false, log
     } catch {
       throw new HttpError(403, 'bad_origin');
     }
-    if (host !== req.headers.host) throw new HttpError(403, 'bad_origin');
+    const expected = publicOrigin ? new URL(publicOrigin).host
+      : trustProxy && req.headers['x-forwarded-host'] ? String(req.headers['x-forwarded-host']).split(',')[0].trim()
+      : req.headers.host;
+    if (host !== expected) throw new HttpError(403, 'bad_origin');
   }
 
   async function serveStatic(req, res, pathname) {
@@ -464,6 +643,7 @@ export function createApp({ repo, assistant, webRoot, secureCookies = false, log
 
   return async function handle(req, res) {
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value);
+    if (isSecureRequest(req, trustProxy)) res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
     const url = new URL(req.url, 'http://localhost');
     try {
       if (!url.pathname.startsWith('/api/')) {
@@ -474,13 +654,15 @@ export function createApp({ repo, assistant, webRoot, secureCookies = false, log
       const found = matchRoute(req.method, url.pathname);
       if (!found) throw new HttpError(404, 'not_found');
       const { route, params } = found;
-      const body = req.method === 'POST' || req.method === 'PATCH' ? await readJson(req, route.limit || 100_000) : {};
+      // Who is asking? Decided before any body is read, so strangers cannot make us buffer megabytes.
       let viewer = null;
       if (!route.open) {
         viewer = currentMember(req);
         if (!viewer) throw new HttpError(401, 'signed_out');
         if (route.manager && !canManageFamily(viewer)) throw new HttpError(403, 'managers_only');
       }
+      const limit = route.limit || (route.open ? 16_000 : 100_000);
+      const body = req.method === 'POST' || req.method === 'PATCH' ? await readJson(req, limit) : {};
       await route.handler({ req, res, body, params, viewer, url });
     } catch (err) {
       if (res.headersSent) return;

@@ -38,13 +38,13 @@ const ORDINAL_RE = new RegExp(`\\b(?:on\\s+)?(?:(?:${WEEKDAY_ALT}),?\\s+)?the\\s
 const WEEKDAY_RE = new RegExp(`\\b(?:(this coming|this|next|coming|on|every)\\s+)?(${WEEKDAY_ALT})(?:'s|s)?\\b`, 'i');
 
 const AMPM = '(a\\.?\\s?m\\.?|p\\.?\\s?m\\.?)';
-const RANGE_RE = new RegExp(`\\b(from|between)?\\s*(\\d{1,2})(?::(\\d{2}))?\\s*${AMPM}?\\s*(-|–|—|to|until|till|and)\\s*(\\d{1,2})(?::(\\d{2}))?\\s*${AMPM}?(?![\\w:/])`, 'i');
+const RANGE_RE = new RegExp(`\\b(from|between)?\\s*(\\d{1,2})(?::(\\d{2}))?\\s*${AMPM}?\\s*(-|–|—|to|until|till|and)\\s*(\\d{1,2}|noon|midday|midnight)(?::(\\d{2}))?\\s*${AMPM}?(?![\\w:/])`, 'i');
 const COLON_TIME_RE = new RegExp(`(?:\\b(?:at|by|around|about|from)\\s+|@\\s*)?\\b(\\d{1,2}):(\\d{2})\\s*${AMPM}?(?![\\w])`, 'i');
 const AMPM_TIME_RE = new RegExp(`(?:\\b(?:at|by|around|about|from)\\s+|@\\s*)?\\b(\\d{1,2})\\s*${AMPM}(?![\\w])`, 'i');
 const AT_HOUR_RE = /(?:\b(?:at|around|about)\s+|@\s*)(\d{1,2})(?:\s*o'?clock)?(?![\w:/])/i;
 const OCLOCK_RE = /\b(\d{1,2})\s*o'?clock\b/i;
 const NOON_RE = /\b(?:at\s+|around\s+)?(noon|midday|midnight)\b/i;
-const DAYPART_RE = /\b(?:in the (morning|afternoon|evening)|at (night)|this (morning|afternoon|evening))\b/i;
+const DAYPART_RE = /\b(?:in the (morning|afternoon|evening)|at (night)|this (morning|afternoon|evening)|(?<=\d\s?)(morning|afternoon|evening|night)|(morning|afternoon|evening|night)\s+at\s+\d)\b/i;
 
 const LABEL_RES = [
   ['afterSchool', /\b(?:right\s+)?after school\b/i],
@@ -61,11 +61,12 @@ const LABEL_RES = [
 
 const PLACE_WORDS = 'community center|rec center|preschool|daycare|school|library|park|gym|pool|church|temple|mosque|synagogue|office|clinic|hospital|field|studio|rink|mall|store|supermarket|pharmacy|home|work|practice';
 const COMMON_PLACE_RE = new RegExp(`\\b(?:at|from|in)\\s+((?:the\\s+)?(?:${PLACE_WORDS}))\\b`, 'i');
-const NAMED_PLACE_RE = /\b(?:at|in)\s+((?:the\s+)?[A-Z][\w'&.-]*(?:\s+(?:[A-Z0-9][\w'&.-]*|of|the|and|&))*)/;
+const NAMED_PLACE_RE = /\b(?:at|in)\s+((?:the\s+)?[A-Z][\w'&.-]*(?:\s+(?:[A-Z0-9][\w'&.-]*|of|the|and|&))*(?:\s+(?:house|place|home|apartment|flat|school|office|studio|gym|park|church))?)/;
 
 const PICKUP_NOUN_RE = /\b(?:pick-?ups?|drop-?offs?|carpool|school run)\b/i;
 const APPOINTMENT_RE = /\b(?:appointment|appt|dentist|dental|doctor|pediatrician|orthodontist|check-?up|therapy|therapist|vet|veterinarian|clinic|eye exam|optometrist|haircut|vaccin\w*|flu shot|parent[- ]teacher|conference|counsel\w*|ultrasound|x-?ray|surgery|chiropractor|physio\w*)\b|\bdr\.?\s/i;
-const REMINDER_VERB_RE = /^(?:bring|pack|wear|sign|return|remember)\b/i;
+const REMINDER_VERB_RE = /^(?:bring|pack|wear|sign(?! up)|return|remember)\b/i;
+const BOOKING_VERB_RE = /^(?:book|schedule|make|arrange|set up|call (?:to|about)|ring|phone)\b/i;
 const TASK_VERB_RE = /^(?:buy|get|grab|pick up|call|phone|text|email|e-mail|schedule|book|make|pay|order|renew|fill (?:out|in)|clean|wash|do|finish|mail|post|send|submit|register|sign up|cancel|fix|cook|bake|prepare|feed|walk|water|mow|vacuum|shop|write|print|charge|refill|drop off|take out|empty|change|check|find|look for|plan|organi[sz]e|set up|tidy|iron|fold|study|read|wrap|book)\b/i;
 const EVENT_NOUN_RE = /\b(?:practice|game|match|tournament|party|birthday|recital|concert|show|play|performance|class|lesson|rehearsal|meeting|trip|dinner|lunch|breakfast|brunch|movie|ceremony|graduation|festival|fair|sleepover|playdate|play date|camp|school|work|shift|wedding|funeral|service|church|mass|visit|holiday|vacation|day off|reunion|bbq|barbecue|picnic|night)\b/i;
 
@@ -291,7 +292,19 @@ export function understandText(input, ctx = {}) {
   };
 
   let tonight = false;
+  let repeat = 'none';
   let m;
+  // Repeats: "every day", "weekdays", "every Tuesday" / "Tuesdays" (below)
+  if ((m = take(/\b(?:every ?day|each day|daily)\b/i))) {
+    repeat = 'daily';
+    heard.repeat = m[0];
+  } else if ((m = take(/\b(?:every (?:weekday|school day)|on (?:weekdays|school days)|weekdays|school days)\b/i))) {
+    repeat = 'weekdays';
+    heard.repeat = m[0];
+  } else if ((m = take(/\b(?:every week|weekly|each week)\b/i))) {
+    repeat = 'weekly';
+    heard.repeat = m[0];
+  }
   if ((m = take(/\b(?:on\s+)?(?:the\s+)?day after tomorrow\b/i))) setDate(addDays(today, 2), m[0]);
   if (!date && (m = take(/\btonight\b/i))) {
     tonight = true;
@@ -303,6 +316,7 @@ export function understandText(input, ctx = {}) {
     const n = NUMBER_WORDS[m[1].toLowerCase()] ?? Number(m[1]);
     setDate(addDays(today, /week/i.test(m[2]) ? n * 7 : n), m[0]);
   }
+  const deadline = /\b(?:by|before|no later than|due)\s+(?=(?:the\s+)?(?:\d|[A-Za-z]))/i.test(s);
   if (!date && (m = take(MONTH_DAY_RE))) monthDay(MONTHS[m[1].toLowerCase()], Number(m[2]), m[3], m[0]);
   if (!date && (m = take(DAY_MONTH_RE))) monthDay(MONTHS[m[2].toLowerCase()], Number(m[1]), m[3], m[0]);
   if (!date && (m = take(NUMERIC_DATE_RE))) {
@@ -310,6 +324,7 @@ export function understandText(input, ctx = {}) {
     const b = Number(m[2]);
     monthDay(monthFirst ? a : b, monthFirst ? b : a, m[3], m[0]);
   }
+  if ((m = take(/\b(?:by|before|no later than|due)\s*$/i))) heard.deadline = m[0];
   if (!date && (m = take(ORDINAL_RE))) {
     const day = Number(m[1]);
     let [y, mo] = today.split('-').map(Number);
@@ -325,12 +340,16 @@ export function understandText(input, ctx = {}) {
       const qualifier = (m[1] || '').toLowerCase();
       const target = WEEKDAYS[m[2].toLowerCase()];
       let diff = (target - weekdayOf(today) + 7) % 7;
-      let isGuess = false;
+      let isGuess = diff === 0 && qualifier !== 'this'; // "on Sunday" said on a Sunday: today or next week?
       if (qualifier === 'next') {
         diff = diff === 0 ? 7 : diff + 7;
         isGuess = true;
       }
-      if (qualifier === 'every' || /s$/i.test(m[0])) isGuess = true; // "every Tuesday" / "Tuesdays"
+      // "every Tuesday" / "Tuesdays" (but not "Tuesday's") means it repeats weekly.
+      if (qualifier === 'every' || (/s$/i.test(m[0]) && !/'s$/i.test(m[0]))) {
+        repeat = 'weekly';
+        heard.repeat = m[0];
+      }
       setDate(addDays(today, diff), m[0], isGuess);
     }
   }
@@ -340,6 +359,12 @@ export function understandText(input, ctx = {}) {
     setDate(addDays(today, /next/i.test(m[0]) ? diff + 7 : diff), m[0], true);
   }
   if (!date && (m = take(/\bnext week\b/i))) heard.date = m[0];
+  if (!date && repeat === 'daily') setDate(today, heard.repeat);
+  if (!date && repeat === 'weekdays') {
+    let d = today;
+    while (weekdayOf(d) === 0 || weekdayOf(d) === 6) d = addDays(d, 1);
+    setDate(d, heard.repeat);
+  }
 
   // 3. The time.
   let time = null;
@@ -351,12 +376,15 @@ export function understandText(input, ctx = {}) {
     if (result.guessed) guessed.add('time');
   };
   const dayPart = find(DAYPART_RE);
-  const partWord = dayPart ? (dayPart[1] || dayPart[2] || dayPart[3]).toLowerCase() : tonight ? 'night' : null;
+  const partWord = dayPart ? (dayPart[1] || dayPart[2] || dayPart[3] || dayPart[4] || dayPart[5]).toLowerCase() : tonight ? 'night' : null;
   const partAmpm = partWord ? (partWord === 'morning' ? 'am' : 'pm') : null;
 
   const range = find(RANGE_RE);
   if (range) {
-    const [, word, h1, m1, ap1, sep, h2, m2, ap2] = range;
+    const [, word, h1, m1, ap1, sep, h2raw, m2, ap2raw] = range;
+    const wordHour = { noon: 12, midday: 12, midnight: 0 }[h2raw.toLowerCase()];
+    const h2 = wordHour != null ? String(wordHour) : h2raw;
+    const ap2 = wordHour != null ? (wordHour === 12 ? 'pm' : 'am') : ap2raw;
     const marked = word || m1 || ap1 || m2 || ap2;
     // A bare "7-9" counts too, unless it is clearly about ages or grades.
     const bareDash = /^[-–—]$/.test(sep) && Number(h1) <= 12 && Number(h2) <= 12
@@ -415,12 +443,38 @@ export function understandText(input, ctx = {}) {
   }
 
   // 6. The people: who it is for, and who is taking care of it.
-  const mentions = findMentions(s, aliases);
-  const first = mentions[0];
+  let mentions = findMentions(s, aliases);
+  let first = mentions[0];
   let titleText = s;
   let subjectUsed = false;
+
+  // "James, can you pick up Emma at 6?" -> James is responsible, the rest is the task.
+  const askRe = /^([^,]{1,40}),\s*(?:can|could|would|will) you\s+(?:please\s+)?/i;
+  const ask = askRe.exec(s);
+  if (ask && first && first.index === 0 && first.length === ask[1].length && first.ids.length === 1 && !first.me) {
+    responsibleId = first.ids[0];
+    s = s.slice(ask[0].length).replace(/\?+$/, '').trim();
+    mentions = findMentions(s, aliases);
+    first = mentions[0];
+    titleText = s;
+  }
+
+  // "Emma and Leo have early dismissal": treat the pair as one subject.
+  let subjectLength = first ? first.length : 0;
+  let subjectIds = first ? [...first.ids] : [];
+  let subjectMentions = first ? [first] : [];
+  if (first && first.index === 0 && !first.possessive) {
+    const pair = /^\s+(?:and|&|y)\s+/i.exec(s.slice(first.length));
+    const second = pair && mentions.find((mt) => mt.index === first.length + pair[0].length && !mt.me);
+    if (second) {
+      subjectLength = second.index + second.length;
+      subjectIds = [...new Set([...first.ids, ...second.ids])];
+      subjectMentions = [first, second];
+    }
+  }
+
   if (first && first.index === 0) {
-    const after = s.slice(first.length);
+    const after = s.slice(subjectLength);
     let mm;
     if (first.possessive) {
       // "Emma's dentist appointment"
@@ -428,25 +482,32 @@ export function understandText(input, ctx = {}) {
       titleText = after;
       subjectUsed = true;
     } else if ((mm = /^\s+(?:is|are|am|will be|will|can|could|should|has to|have to|needs to|need to|must|is going to|are going to|am going to|gonna)\s+(?=\w)/i.exec(after))) {
-      // "Grandpa is picking the kids up", "Emma needs to bring her uniform"
-      if (first.ids.length === 1) responsibleId = first.ids[0];
-      else for (const id of first.ids) forIds.add(id);
-      titleText = toImperative(after.slice(mm[0].length));
+      const rest = after.slice(mm[0].length);
+      // "James is working late", "Grandma is coming over", "Emma is sick": the subject is who it is FOR.
+      // "Grandpa is picking the kids up", "Emma needs to bring her uniform": the subject is responsible.
+      const states = /^(?:working|coming|going|staying|visiting|away|off|sick|ill|home|out|busy|travel+ing|on|at|in|back|leaving|arriving|flying|driving (?:to|down|up|back)|having|hosting|getting|starting|finishing|graduating|performing|playing|competing|swimming|dancing|singing)\b/i;
+      if (states.test(rest) || subjectIds.length > 1) {
+        for (const id of subjectIds) forIds.add(id);
+        titleText = rest;
+      } else {
+        if (subjectIds.length === 1) responsibleId = subjectIds[0];
+        titleText = toImperative(rest);
+      }
       subjectUsed = true;
     } else if ((mm = /^\s+(?:has got|have got|has|have|got)\s+(?:(?:a|an|the|her|his|their|our|my)\s+)?/i.exec(after))) {
-      // "Emma has a dentist appointment"
-      for (const id of first.ids) forIds.add(id);
+      // "Emma has a dentist appointment", "Emma and Leo have early dismissal"
+      for (const id of subjectIds) forIds.add(id);
       titleText = after.slice(mm[0].length);
       subjectUsed = true;
     } else if (/^\s+(?:picks|drops|drives|takes|brings|gets|buys|makes|collects|handles|does)\b/i.test(after)) {
       // "Grandpa picks up the kids"
-      if (first.ids.length === 1) responsibleId = first.ids[0];
+      if (subjectIds.length === 1) responsibleId = subjectIds[0];
       titleText = toImperative(after);
       subjectUsed = true;
     }
   }
   for (const mt of mentions) {
-    if (mt === first && subjectUsed) continue;
+    if (subjectUsed && subjectMentions.includes(mt)) continue;
     if (mt.me) continue; // "remind me", "with me": not enough to assign anyone
     for (const id of mt.ids) if (id !== responsibleId) forIds.add(id);
   }
@@ -454,9 +515,10 @@ export function understandText(input, ctx = {}) {
   // 7. What kind of thing is it?
   const lowerAll = original.toLowerCase();
   const titleLower = titleText.trim().toLowerCase();
-  const personObject = mentions.some((mt) => !(mt === first && subjectUsed) && !mt.me);
+  const personObject = mentions.some((mt) => !(subjectUsed && subjectMentions.includes(mt)) && !mt.me);
   let kind;
   if (PICKUP_NOUN_RE.test(lowerAll) || (/^(?:pick|drop|collect)\b/.test(titleLower) && personObject)) kind = 'pickup';
+  else if (BOOKING_VERB_RE.test(titleLower) || kindHint === 'task') kind = 'task'; // "Book a haircut" is a job, not the haircut
   else if (APPOINTMENT_RE.test(lowerAll)) kind = 'appointment';
   else if (/^(?:drive|take|walk)\b/.test(titleLower) && personObject) kind = 'pickup';
   else if (kindHint === 'reminder' || REMINDER_VERB_RE.test(titleLower)) kind = 'reminder';
@@ -464,10 +526,12 @@ export function understandText(input, ctx = {}) {
   else if (EVENT_NOUN_RE.test(lowerAll) || date || time) kind = 'event';
   else kind = 'task';
 
-  const title = finishTitle(titleText, kind);
+  if (kind === 'reminder' && /^sign\s.*\sup(?:\s|$)/i.test(titleLower)) kind = 'task';
+  const title = finishTitle(titleText.replace(/\s+(?:by|before|no later than|due)\s*$/i, '').replace(/\s+(?:night|morning|afternoon|evening)\s*$/i, ''), kind);
+  void deadline;
 
   return buildProposal(
-    { kind, title, date, time, endTime, timeLabel, location, forIds: [...forIds], responsibleId },
+    { kind, title, date, time, endTime, timeLabel, location, forIds: [...forIds], responsibleId, repeat },
     { members, guessed: [...guessed], heard, source: ctx.source || 'text', original },
   );
 }

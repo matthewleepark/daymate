@@ -17,7 +17,7 @@ import { sampleFlyerImage, sampleFlyerProposals } from '../core/sample.js';
 import { addDays, daysBetween } from '../core/dates.js';
 import { TIME_LABELS, TODO_KINDS } from '../core/family.js';
 
-const ITEM_FIELDS = ['kind', 'title', 'date', 'time', 'endTime', 'timeLabel', 'location', 'forIds', 'responsibleId', 'remind', 'notes'];
+const ITEM_FIELDS = ['kind', 'title', 'date', 'time', 'endTime', 'timeLabel', 'location', 'forIds', 'responsibleId', 'remind', 'notes', 'repeat', 'repeatUntil'];
 
 let st = fresh();
 let active = false;

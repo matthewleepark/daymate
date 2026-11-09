@@ -8,7 +8,7 @@ import { timelineRow, todoRow } from '../ui/items.js';
 import { accessOptions, openInviteSheet } from '../ui/people.js';
 import { sheet, toast } from '../ui/overlay.js';
 import { attempt, refresh, go, today } from '../app.js';
-import { addDays, compareItems } from '../core/dates.js';
+import { addDays, compareItems, expandItems } from '../core/dates.js';
 import { SCHEDULED_KINDS, TODO_KINDS } from '../core/family.js';
 
 let personId = null;
@@ -34,15 +34,17 @@ export function render(params) {
   const td = today();
   const isMe = m.id === store.me?.id;
   const involved = (i) => i.forIds.includes(m.id) || i.responsibleId === m.id;
-  const coming = store.items
-    .filter((i) => involved(i) && SCHEDULED_KINDS.includes(i.kind) && i.date && i.date >= td && i.date <= addDays(td, 14))
+  const coming = expandItems(store.items, td, addDays(td, 14))
+    .filter((i) => involved(i) && SCHEDULED_KINDS.includes(i.kind) && i.date)
     .sort(compareItems);
   const byDay = new Map();
   for (const i of coming) {
     if (!byDay.has(i.date)) byDay.set(i.date, []);
     byDay.get(i.date).push(i);
   }
-  const todos = store.items.filter((i) => involved(i) && TODO_KINDS.includes(i.kind) && !i.done).sort(compareItems);
+  const todos = expandItems(store.items, addDays(td, -60), addDays(td, 60))
+    .filter((i) => involved(i) && TODO_KINDS.includes(i.kind) && !i.done)
+    .sort(compareItems);
 
   const groups = [...byDay.entries()].map(([day, items]) => `
     <div class="day-group"><h3>${esc(relativeDay(day, td, { long: true }))}</h3>

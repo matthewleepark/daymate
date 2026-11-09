@@ -7,7 +7,7 @@ import { icon } from '../ui/icons.js';
 import { esc, avatar, pageHeader, names } from '../ui/html.js';
 import { openAddPersonSheet, openInviteSheet } from '../ui/people.js';
 import { attempt, refresh, today } from '../app.js';
-import { addDays, startOfWeek, compareItems, isValidISODate } from '../core/dates.js';
+import { addDays, startOfWeek, compareItems, isValidISODate, expandItems } from '../core/dates.js';
 
 let selected = null;
 
@@ -28,7 +28,7 @@ function memberItem(item, member) {
   } else if (item.responsibleId === member.id && item.forIds.length && !item.forIds.includes(member.id)) {
     by = t('reminders.forWho', { names: names(item.forIds) });
   }
-  return `<li><button class="member-item" type="button" data-action="open-item" data-id="${esc(item.id)}">
+  return `<li><button class="member-item" type="button" data-action="open-item" data-id="${esc(item.id)}" data-date="${esc(item.occurrenceDate || '')}">
     <span class="t">${esc(when)}</span>
     <span class="what">${item.done ? icon('check', { size: 16, cls: 'inline' }) : ''}${esc(item.title)}${by ? `<span class="by">${esc(by)}</span>` : ''}</span>
   </button></li>`;
@@ -54,8 +54,9 @@ export function render() {
   const td = today();
   const start = startOfWeek(selected, firstDayOfWeek());
   const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
-  const busy = new Set(store.items.filter((i) => i.date && !i.done).map((i) => i.date));
-  const dayItems = store.items.filter((i) => i.date === selected).sort(compareItems);
+  const week = expandItems(store.items, days[0], days[6]);
+  const busy = new Set(week.filter((i) => i.date && !i.done).map((i) => i.date));
+  const dayItems = expandItems(store.items, selected, selected).filter((i) => i.date === selected).sort(compareItems);
 
   const strip = `
     <div class="weekstrip">

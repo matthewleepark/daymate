@@ -6,6 +6,60 @@ import { icon } from './icons.js';
 import { esc, avatar } from './html.js';
 import { sheet, toast } from './overlay.js';
 import { attempt, refresh, go } from '../app.js';
+import { pushState, enablePush, disablePush, isSubscribed } from '../push.js';
+
+let pushOn = false;
+
+function feedUrl(token) {
+  const base = `${location.origin}${location.pathname.replace(/[^/]*$/, '')}`;
+  return `${base}api/feed/${token}.ics`;
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function pushSection() {
+  const state = pushState();
+  const messages = {
+    local: t('push.local'), 'server-off': t('push.serverOff'), unsupported: t('push.unsupported'),
+    'ios-needs-install': t('push.ios'), denied: t('push.denied'),
+  };
+  let body;
+  if (state !== 'ok') body = `<p class="help">${esc(messages[state])}</p>`;
+  else if (pushOn) body = `<p class="help">${icon('check', { size: 18, cls: 'inline' })}${esc(t('push.active'))}</p>
+      <div class="sheet-actions-row" style="margin-top:.7rem">
+        <button class="btn btn-secondary" type="button" data-action="push-test">${icon('bell')}<span>${esc(t('push.test'))}</span></button>
+        <button class="btn btn-ghost" type="button" data-action="push-off">${esc(t('push.off'))}</button>
+      </div>`;
+  else body = `<p class="help">${esc(t('push.help'))}</p>
+      <button class="btn btn-primary btn-block" type="button" data-action="push-on" style="margin-top:.7rem">${icon('bell')}<span>${esc(t('push.on'))}</span></button>`;
+  return `<div class="sheet-section"><h3>${icon('bell', { size: 20 })}${esc(t('push.title'))}</h3>${body}</div>`;
+}
+
+function feedSection() {
+  if (store.mode !== 'server') return `<div class="sheet-section"><h3>${icon('calendar', { size: 20 })}${esc(t('feed.title'))}</h3><p class="help">${esc(t('feed.local'))}</p></div>`;
+  const token = store.me?.feedToken;
+  const url = token ? feedUrl(token) : '';
+  return `<div class="sheet-section">
+    <h3>${icon('calendar', { size: 20 })}${esc(t('feed.title'))}</h3>
+    <p class="help">${esc(t('feed.help'))}</p>
+    ${token ? `
+      <p class="code-box" style="font-size:.85rem;word-break:break-all;text-align:start;padding:.8rem">${esc(url)}</p>
+      <div class="sheet-actions">
+        <button class="btn btn-primary btn-block" type="button" data-action="feed-copy" data-url="${esc(url)}">${icon('copy')}<span>${esc(t('feed.copy'))}</span></button>
+        <a class="btn btn-secondary btn-block" href="${esc(url.replace(/^https?:/, 'webcal:'))}">${icon('calendar')}<span>${esc(t('feed.apple'))}</span></a>
+        <button class="btn btn-ghost btn-block" type="button" data-action="feed-new">${icon('refresh')}<span>${esc(t('feed.new'))}</span></button>
+      </div>
+      <p class="help" style="margin-top:.8rem">${esc(t('feed.google'))}</p>`
+    : `<button class="btn btn-secondary btn-block" type="button" data-action="feed-create" style="margin-top:.7rem">${icon('calendar')}<span>${esc(t('feed.create'))}</span></button>`}
+  </div>`;
+}
 
 const SIZES = ['regular', 'large', 'larger'];
 
@@ -51,6 +105,9 @@ function view() {
       </div>
     </form>` : ''}
 
+    ${pushSection()}
+    ${feedSection()}
+
     ${server ? `<div class="sheet-section">
       <h3>${icon('refresh', { size: 20 })}${esc(t('you.device'))}</h3>
       <p class="help">${esc(t('you.deviceHelp'))}</p>
@@ -93,7 +150,49 @@ async function leaveFamily(message) {
 
 export function openYouSheet() {
   if (!store.me) return;
+  if (pushState() === 'ok') {
+    isSubscribed().then((on) => {
+      if (on !== pushOn) {
+        pushOn = on;
+        if (sheet.isOpen) sheet.update(view());
+      }
+    });
+  }
   const actions = {
+    'push-on': async () => {
+      const ok = await attempt(enablePush);
+      if (ok) {
+        pushOn = true;
+        toast(t('push.active'));
+      } else if (ok === false) {
+        toast(t('push.failed'));
+      }
+      sheet.update(view());
+    },
+    'push-off': async () => {
+      await disablePush();
+      pushOn = false;
+      sheet.update(view());
+    },
+    'push-test': async () => {
+      const res = await attempt(() => store.repo.pushTest());
+      if (res) toast(t('push.testSent'));
+    },
+    'feed-create': async () => {
+      const res = await attempt(() => store.repo.feedToken(false));
+      if (!res) return;
+      await attempt(() => store.apply(store.repo.load().then((snapshot) => ({ snapshot }))));
+      sheet.update(view());
+    },
+    'feed-new': async () => {
+      const res = await attempt(() => store.repo.feedToken(true));
+      if (!res) return;
+      await attempt(() => store.apply(store.repo.load().then((snapshot) => ({ snapshot }))));
+      sheet.update(view());
+    },
+    'feed-copy': async (el) => {
+      if (await copyText(el.dataset.url)) toast(t('feed.copied'));
+    },
     'you-lang': (el) => {
       setLanguage(el.value);
       store.setPrefs({ lang: el.value });

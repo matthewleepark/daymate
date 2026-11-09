@@ -6,8 +6,27 @@ import { icon, KIND_ICONS } from './icons.js';
 import { esc, avatar, personChip, peopleChips, kindBadge, timeText } from './html.js';
 import { sheet, toast } from './overlay.js';
 import { attempt, refresh, today } from '../app.js';
-import { KINDS, REMIND, TIME_LABELS, itemProblems } from '../core/family.js';
-import { daysBetween } from '../core/dates.js';
+import { KINDS, REMIND, REPEAT, TIME_LABELS, itemProblems } from '../core/family.js';
+import { daysBetween, occurrence } from '../core/dates.js';
+
+/** "Every Tuesday", "Every day", "Weekdays (Mon–Fri) until Dec 20". */
+export function repeatText(item) {
+  const repeat = item.repeat || 'none';
+  if (repeat === 'none') return '';
+  const start = item.seriesDate || item.date;
+  let text = repeat === 'weekly' && start
+    ? t('repeat.weeklyOn', { day: fmtDate(start, 'weekday') })
+    : t(`repeat.${repeat}`);
+  if (item.repeatUntil) text += ` ${t('repeat.until', { date: fmtDate(item.repeatUntil, 'short') })}`;
+  return text;
+}
+
+/** The copy of a repeating item for one day (or the item itself). */
+export function itemOn(id, date) {
+  const item = store.item(id);
+  if (!item) return null;
+  return date && (item.repeat || 'none') !== 'none' ? occurrence(item, date) : item;
+}
 
 /** "Friday, November 20 · 3:00 PM" (plus "Today"/"Tomorrow" when close). */
 export function fullWhen(item) {
@@ -19,6 +38,8 @@ export function fullWhen(item) {
   }
   const time = timeText(item);
   if (time) parts.push(time);
+  const repeat = repeatText(item);
+  if (repeat) parts.push(repeat);
   return parts.join(' · ');
 }
 
@@ -64,7 +85,7 @@ export function timelineRow(item, { past = false, next = false, now = false } = 
   const driver = item.kind === 'pickup' && item.responsibleId ? store.member(item.responsibleId) : null;
   return `<li class="tl-row${past ? ' is-past' : ''}${next ? ' is-next' : ''}${now ? ' is-now' : ''}">
     <div class="tl-time">${esc(main)}${sub ? `<small>${esc(sub)}</small>` : ''}</div>
-    <button class="tl-card" type="button" data-action="open-item" data-id="${esc(item.id)}">
+    <button class="tl-card" type="button" data-action="open-item" data-id="${esc(item.id)}" data-date="${esc(item.occurrenceDate || '')}">
       ${kindBadge(item.kind)}
       <span class="tl-body">
         <span class="tl-title">${esc(item.title)}${now ? ` <span class="tag tag-now">${esc(t('today.now'))}</span>` : ''}${next ? ` <span class="tag">${esc(t('today.next'))}</span>` : ''}${past ? ` <span class="tag tag-done">${icon('check')}${esc(t('today.past'))}</span>` : ''}</span>
@@ -96,14 +117,15 @@ export function todoRow(item, { showDay = true } = {}) {
   if (item.responsibleId) meta.push(personChip(store.member(item.responsibleId)));
   else if (item.forIds.length) meta.push(peopleChips(item.forIds));
   if (!item.done && item.remind && item.remind !== 'none') meta.push(icon('bell', { label: t(`remind.${item.remind}`) }));
+  if ((item.repeat || 'none') !== 'none') meta.push(icon('refresh', { label: repeatText(item) }));
 
   const label = t(item.done ? 'reminders.markNotDone' : 'reminders.markDone', { title: item.title });
   const canTick = store.canMarkDone(item);
   return `<li class="todo-row${item.done ? ' is-done' : ''}">
-    <button class="check-btn" type="button" data-action="toggle-done" data-id="${esc(item.id)}" aria-pressed="${item.done}" aria-label="${esc(label)}"${canTick ? '' : ' disabled'}>
+    <button class="check-btn" type="button" data-action="toggle-done" data-id="${esc(item.id)}" data-date="${esc(item.occurrenceDate || '')}" aria-pressed="${item.done}" aria-label="${esc(label)}"${canTick ? '' : ' disabled'}>
       <span class="ring">${icon('check')}</span>
     </button>
-    <button class="todo-main" type="button" data-action="open-item" data-id="${esc(item.id)}">
+    <button class="todo-main" type="button" data-action="open-item" data-id="${esc(item.id)}" data-date="${esc(item.occurrenceDate || '')}">
       <span class="todo-title">${esc(item.title)}</span>
       ${meta.length ? `<span class="todo-meta">${meta.join('')}</span>` : ''}
     </button>
@@ -111,24 +133,25 @@ export function todoRow(item, { showDay = true } = {}) {
 }
 
 /** Tick or untick, with instant feedback and an Undo. */
-export async function toggleDone(id, button) {
-  const item = store.item(id);
+export async function toggleDone(id, button, date = null) {
+  const item = itemOn(id, date);
   if (!item) return;
   const done = !item.done;
+  const patch = date && (item.repeat || 'none') !== 'none' ? { done, date } : { done };
   if (button) {
     button.setAttribute('aria-pressed', String(done));
     button.classList.add('pop');
   }
-  const ok = await attempt(() => store.apply(store.repo.updateItem(id, { done })));
+  const ok = await attempt(() => store.apply(store.repo.updateItem(id, patch)));
   setTimeout(() => {
     refresh();
-    if (sheet.isOpen && sheet.itemId === id) openItemSheet(id);
+    if (sheet.isOpen && sheet.itemId === id) openItemSheet(id, date);
   }, done ? 350 : 0);
   if (ok && done) {
     toast(t('item.doneToast'), {
       action: t('item.undo'),
       onAction: () => attempt(async () => {
-        await store.apply(store.repo.updateItem(id, { done: false }));
+        await store.apply(store.repo.updateItem(id, { ...patch, done: false }));
         refresh();
       }),
     });
@@ -156,6 +179,16 @@ function itemView(item) {
     </div>`;
 }
 
+function deleteSeriesView(item) {
+  return `
+    <h2 id="sheet-title" class="sheet-title">${esc(t('item.deleteSeries', { title: item.title }))}</h2>
+    <div class="sheet-actions">
+      <button class="btn btn-danger btn-lg btn-block" type="button" data-action="item-delete-one">${icon('trash')}<span>${esc(t('item.deleteOne'))}</span></button>
+      <button class="btn btn-secondary btn-lg btn-block" type="button" data-action="item-delete-yes">${icon('trash')}<span>${esc(t('item.deleteAll'))}</span></button>
+      <button class="btn btn-ghost btn-block" type="button" data-action="item-back">${esc(t('item.keep'))}</button>
+    </div>`;
+}
+
 function deleteView(item) {
   return `
     <h2 id="sheet-title" class="sheet-title">${esc(t('item.deleteConfirm', { title: item.title }))}</h2>
@@ -165,18 +198,20 @@ function deleteView(item) {
     </div>`;
 }
 
-export function openItemSheet(id) {
-  const item = store.item(id);
+export function openItemSheet(id, date = null) {
+  const item = itemOn(id, date);
   if (!item) return;
+  const repeating = (item.repeat || 'none') !== 'none';
   const show = () => {
-    const current = store.item(id);
+    const current = itemOn(id, date);
     if (!current) return sheet.close();
     sheet.update(itemView(current));
   };
   const actions = {
     'item-done': async () => {
-      const current = store.item(id);
-      await attempt(() => store.apply(store.repo.updateItem(id, { done: !current.done })));
+      const current = itemOn(id, date);
+      const patch = repeating && date ? { done: !current.done, date } : { done: !current.done };
+      await attempt(() => store.apply(store.repo.updateItem(id, patch)));
       refresh();
       show();
     },
@@ -192,8 +227,15 @@ export function openItemSheet(id) {
       show();
       toast(t('item.saved'));
     },
-    'item-delete': () => sheet.update(deleteView(store.item(id))),
+    'item-delete': () => sheet.update(repeating && date ? deleteSeriesView(store.item(id)) : deleteView(store.item(id))),
     'item-back': show,
+    'item-delete-one': async () => {
+      const ok = await attempt(() => store.apply(store.repo.removeItem(id, date)));
+      if (!ok) return;
+      sheet.close();
+      refresh();
+      toast(t('item.deleted'));
+    },
     'item-delete-yes': async () => {
       const ok = await attempt(() => store.apply(store.repo.removeItem(id)));
       if (!ok) return;
@@ -217,7 +259,7 @@ export function itemFormHTML(d, { submitLabel = t('form.save') } = {}) {
     `<label class="chip"><input type="checkbox" name="forIds" value="${esc(m.id)}"${d.forIds.includes(m.id) ? ' checked' : ''}><span>${avatar(m, 'xs')}${esc(m.name)}</span></label>`).join('');
   const responsible = [radio('responsibleId', '', !d.responsibleId, esc(t('value.nobody'))),
     ...members.map((m) => radio('responsibleId', m.id, d.responsibleId === m.id, `${avatar(m, 'xs')}${esc(m.name)}`))].join('');
-  const moreOpen = d.endTime || d.timeLabel || d.notes || (d.remind && d.remind !== 'none');
+  const moreOpen = d.endTime || d.timeLabel || d.notes || (d.remind && d.remind !== 'none') || (d.repeat && d.repeat !== 'none');
 
   return `
   <form class="item-form" data-submit="save-form" novalidate>
@@ -246,6 +288,14 @@ export function itemFormHTML(d, { submitLabel = t('form.save') } = {}) {
               ${TIME_LABELS.map((l) => `<option value="${l}"${d.timeLabel === l ? ' selected' : ''}>${esc(t(`timeLabel.${l}`))}</option>`).join('')}
             </select>
           </div>
+        </div>
+        <div class="field-row">
+          <div class="field"><label class="label" for="f-repeat">${esc(t('field.repeat'))}</label>
+            <select class="select" id="f-repeat" name="repeat">
+              ${REPEAT.map((r) => `<option value="${r}"${(d.repeat || 'none') === r ? ' selected' : ''}>${esc(t(`repeat.${r}`))}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field"><label class="label" for="f-until">${t('field.repeatUntil')}</label><input class="input" type="date" id="f-until" name="repeatUntil" value="${esc(d.repeatUntil || '')}"></div>
         </div>
         <div class="field"><label class="label" for="f-remind">${esc(t('field.remind'))}</label>
           <select class="select" id="f-remind" name="remind">
@@ -278,6 +328,8 @@ export function readItemForm(form) {
     responsibleId: v('responsibleId') || null,
     remind: v('remind') || 'none',
     notes: v('notes') || null,
+    repeat: v('repeat') || 'none',
+    repeatUntil: v('repeatUntil') || null,
   };
 }
 

@@ -24,10 +24,18 @@ export const TIME_LABELS = [
 // When to send a notification for an item.
 export const REMIND = ['none', 'atTime', 'before30', 'morningOf', 'dayBefore'];
 
+// How an item repeats. Weekly means "same weekday as the first date".
+export const REPEAT = ['none', 'daily', 'weekdays', 'weekly'];
+
 // Kinds that happen at a time and place (shown in the schedule).
 export const SCHEDULED_KINDS = ['appointment', 'event', 'pickup'];
 // Kinds that are things to do or remember (shown in Reminders).
 export const TODO_KINDS = ['task', 'reminder'];
+
+/** Managers (parents who see everything) run the family. Always derived, never stored by hand. */
+export function isManagerFor(role, access) {
+  return role === 'parent' && access === 'everything';
+}
 
 export function defaultAccess(role) {
   if (role === 'parent') return 'everything';
@@ -66,6 +74,8 @@ export function sanitizeItem(input, memberIds) {
   const kind = KINDS.includes(input.kind) ? input.kind : 'event';
   const time = isValidTime(input.time) ? input.time : null;
   const endTime = time && isValidTime(input.endTime) && input.endTime > time ? input.endTime : null;
+  const dateList = (v) => (Array.isArray(v) ? [...new Set(v.filter(isValidISODate))].sort() : []);
+  const repeat = REPEAT.includes(input.repeat) ? input.repeat : 'none';
   const forIds = Array.isArray(input.forIds)
     ? [...new Set(input.forIds.filter((id) => typeof id === 'string' && ids.has(id)))]
     : [];
@@ -81,6 +91,10 @@ export function sanitizeItem(input, memberIds) {
     responsibleId: typeof input.responsibleId === 'string' && ids.has(input.responsibleId) ? input.responsibleId : null,
     remind: REMIND.includes(input.remind) ? input.remind : 'none',
     notes: cleanString(input.notes, 500) || null,
+    repeat,
+    repeatUntil: repeat !== 'none' && isValidISODate(input.repeatUntil) ? input.repeatUntil : null,
+    skipDates: repeat !== 'none' ? dateList(input.skipDates) : [],
+    doneDates: repeat !== 'none' ? dateList(input.doneDates) : [],
   };
 }
 
@@ -89,5 +103,6 @@ export function itemProblems(item) {
   const problems = [];
   if (!item.title) problems.push('title');
   if (SCHEDULED_KINDS.includes(item.kind) && !item.date) problems.push('date');
+  if (item.repeat && item.repeat !== 'none' && !item.date) problems.push('date');
   return problems;
 }

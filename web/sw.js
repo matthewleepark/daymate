@@ -3,7 +3,7 @@
 // version when online; the saved copy is only used when offline.
 // Family data (/api/) is never cached here.
 
-const CACHE = 'daymate-v1';
+const CACHE = 'daymate-v2';
 const SHELL = [
   './',
   './index.html',
@@ -18,6 +18,7 @@ const SHELL = [
   './js/core/understand.js',
   './js/i18n.js',
   './js/main.js',
+  './js/push.js',
   './js/repo/local.js',
   './js/repo/remote.js',
   './js/screens/add.js',
@@ -51,6 +52,37 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// A reminder arrived from the server: show it. (Every push must show a
+// notification, or iOS withdraws permission.)
+self.addEventListener('push', (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = { body: event.data ? event.data.text() : '' };
+  }
+  const title = data.title || 'Daymate';
+  event.waitUntil(self.registration.showNotification(title, {
+    body: data.body || '',
+    tag: data.tag || undefined,
+    icon: './icons/icon-192.png',
+    badge: './icons/icon-192.png',
+    data: { url: data.url || '#/today' },
+    renotify: Boolean(data.tag),
+  }));
+});
+
+// Tapping the notification opens (or focuses) the app on the right screen.
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = new URL(event.notification.data?.url || '#/today', self.registration.scope).href;
+  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+    const open = clients.find((c) => c.url.startsWith(self.registration.scope));
+    if (open) return open.focus().then((c) => (c && 'navigate' in c ? c.navigate(target) : c));
+    return self.clients.openWindow(target);
+  }));
+});
+
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.includes('/api/')) return;
@@ -63,6 +95,11 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       })
-      .catch(() => caches.match(event.request).then((hit) => hit || caches.match('./index.html'))),
+      .catch(() => caches.match(event.request).then((hit) => {
+        if (hit) return hit;
+        // Only a page load falls back to the app shell; a missing script or image must fail honestly.
+        if (event.request.mode === 'navigate') return caches.match('./index.html');
+        return Response.error();
+      })),
   );
 });

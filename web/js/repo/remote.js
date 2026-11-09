@@ -10,7 +10,7 @@ async function api(method, path, body) {
     res = await fetch(`./api${path}`, {
       method,
       credentials: 'same-origin',
-      headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
+      headers: { 'X-Daymate': '1', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {
@@ -21,10 +21,21 @@ async function api(method, path, body) {
   return data;
 }
 
-export function createRemoteRepo({ ai }) {
+function deviceInfo() {
+  let timeZone = 'UTC';
+  try {
+    timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    // keep UTC
+  }
+  return { timeZone, language: document.documentElement.lang || 'en' };
+}
+
+export function createRemoteRepo({ ai, push = false }) {
   return {
     mode: 'server',
     ai,
+    push,
 
     async load() {
       try {
@@ -35,11 +46,15 @@ export function createRemoteRepo({ ai }) {
       }
     },
 
-    createHousehold: (body) => api('POST', '/households', body),
-    createSample: (today) => api('POST', '/households/sample', { today }),
+    createHousehold: (body) => api('POST', '/households', { ...deviceInfo(), ...body }),
+    createSample: (today) => api('POST', '/households/sample', { today, ...deviceInfo() }),
     join: (code) => api('POST', '/join', { code }),
     async signOut() {
       await api('POST', '/logout', {});
+      return null;
+    },
+    async signOutEverywhere() {
+      await api('POST', '/logout/all', {});
       return null;
     },
     updateHousehold: (patch) => api('PATCH', '/household', patch),
@@ -49,7 +64,13 @@ export function createRemoteRepo({ ai }) {
     removeMember: (id) => api('DELETE', `/members/${encodeURIComponent(id)}`),
     addItem: (body) => api('POST', '/items', body),
     updateItem: (id, patch) => api('PATCH', `/items/${encodeURIComponent(id)}`, patch),
-    removeItem: (id) => api('DELETE', `/items/${encodeURIComponent(id)}`),
+    removeItem: (id, date) => api('DELETE', `/items/${encodeURIComponent(id)}${date ? `?date=${encodeURIComponent(date)}` : ''}`),
+
+    pushKey: () => api('GET', '/push/key'),
+    pushSubscribe: (subscription) => api('POST', '/push/subscribe', { subscription }),
+    pushUnsubscribe: (endpoint) => api('POST', '/push/unsubscribe', { endpoint }),
+    pushTest: () => api('POST', '/push/test', {}),
+    feedToken: (newToken = false) => api('POST', '/me/feed', { newToken }),
 
     understandText: (text, ctx) =>
       api('POST', '/understand', { text, today: ctx.today, locale: ctx.locale, source: ctx.source }),

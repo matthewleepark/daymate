@@ -5,7 +5,7 @@
 
 import { buildSampleFamily, sampleFlyerProposals } from '../core/sample.js';
 import { understandText } from '../core/understand.js';
-import { ROLES, ACCESS, COLORS, defaultAccess, nextColor, sanitizeItem, itemProblems } from '../core/family.js';
+import { ROLES, ACCESS, COLORS, defaultAccess, isManagerFor, nextColor, sanitizeItem, itemProblems } from '../core/family.js';
 import { isValidTime } from '../core/dates.js';
 
 const KEY = 'daymate:family:v1';
@@ -89,7 +89,7 @@ export function createLocalRepo() {
         const access = ACCESS.includes(p.access) ? p.access : defaultAccess(role);
         list.push({
           id: uid(), name, role, access, color: nextColor(list),
-          isManager: access === 'everything' && role === 'parent', joined: false,
+          isManager: isManagerFor(role, access), joined: false,
           inviteCode: p.invite ? inviteCode() : null, invited: Boolean(p.invite),
         });
       }
@@ -136,7 +136,7 @@ export function createLocalRepo() {
       const a = ACCESS.includes(access) ? access : defaultAccess(r);
       const member = {
         id: uid(), name: cleanName, role: r, access: a, color: nextColor(data.members),
-        isManager: a === 'everything' && r === 'parent', joined: false,
+        isManager: isManagerFor(r, a), joined: false,
         inviteCode: invite ? inviteCode() : null, invited: Boolean(invite), contact: clean(contact, 120) || null,
       };
       data.members.push(member);
@@ -147,8 +147,11 @@ export function createLocalRepo() {
       requireFamily();
       const m = findMember(id);
       if (clean(patch.name, 40)) m.name = clean(patch.name, 40);
-      if (ROLES.includes(patch.role)) m.role = patch.role;
-      if (ACCESS.includes(patch.access) && id !== data.meId) m.access = patch.access;
+      if (id !== data.meId) {
+        if (ROLES.includes(patch.role)) m.role = patch.role;
+        if (ACCESS.includes(patch.access)) m.access = patch.access;
+        m.isManager = isManagerFor(m.role, m.access);
+      }
       if (COLORS.includes(patch.color)) m.color = patch.color;
       if (patch.contact !== undefined) m.contact = clean(patch.contact, 120) || null;
       return result();
@@ -189,24 +192,35 @@ export function createLocalRepo() {
     async updateItem(id, patch) {
       requireFamily();
       const it = findItem(id);
-      const onlyDone = Object.keys(patch).every((k) => k === 'done');
+      const onlyDone = Object.keys(patch).every((k) => k === 'done' || k === 'date');
       if (!onlyDone) {
         const merged = sanitizeItem({ ...it, ...patch }, data.members.map((m) => m.id));
         if (itemProblems(merged).length) throw new RepoError('invalid_item', 400);
         Object.assign(it, merged);
       }
-      if ('done' in patch && patch.done !== it.done) {
-        it.done = patch.done === true;
-        it.doneAt = it.done ? new Date().toISOString() : null;
-        it.doneBy = it.done ? data.meId : null;
+      if ('done' in patch) {
+        if ((it.repeat || 'none') !== 'none' && patch.date) {
+          const set = new Set(it.doneDates || []);
+          if (patch.done) set.add(patch.date);
+          else set.delete(patch.date);
+          it.doneDates = [...set].sort();
+        } else if (patch.done !== it.done) {
+          it.done = patch.done === true;
+          it.doneAt = it.done ? new Date().toISOString() : null;
+          it.doneBy = it.done ? data.meId : null;
+        }
       }
       return result();
     },
 
-    async removeItem(id) {
+    async removeItem(id, date) {
       requireFamily();
-      findItem(id);
-      data.items = data.items.filter((x) => x.id !== id);
+      const it = findItem(id);
+      if (date && (it.repeat || 'none') !== 'none') {
+        it.skipDates = [...new Set([...(it.skipDates || []), date])].sort();
+      } else {
+        data.items = data.items.filter((x) => x.id !== id);
+      }
       return result();
     },
 

@@ -38,7 +38,7 @@ async function pickRepo() {
         const health = await res.json();
         if (health.ok) {
           remember(MODE_KEY, 'server');
-          return { repo: createRemoteRepo({ ai: Boolean(health.ai) }), offline: false };
+          return { repo: createRemoteRepo({ ai: Boolean(health.ai), push: Boolean(health.push) }), offline: false };
         }
       }
     } catch {
@@ -51,8 +51,9 @@ async function pickRepo() {
   } catch {
     lastMode = null;
   }
-  // This device used the server before, so it is probably just offline.
-  if (lastMode === 'server' && navigator.onLine === false) return { repo: createRemoteRepo({ ai: false }), offline: true };
+  // This device used the server before: never quietly switch to on-device
+  // storage (the family would seem to vanish). Show "can't reach Daymate" instead.
+  if (lastMode === 'server') return { repo: createRemoteRepo({ ai: false }), offline: true };
   remember(MODE_KEY, 'local');
   return { repo: createLocalRepo(), offline: false };
 }
@@ -83,6 +84,7 @@ export const store = {
 
   get mode() { return this.repo?.mode; },
   get ai() { return Boolean(this.repo?.ai); },
+  get pushAvailable() { return Boolean(this.repo?.push); },
   get household() { return this.data?.household || null; },
   get members() { return this.data?.members || []; },
   get items() { return this.data?.items || []; },

@@ -5,7 +5,11 @@
 //   ANTHROPIC_API_KEY=sk-ant-...     turns on the AI photo and sentence reader
 //   DAYMATE_AI_MODEL=claude-opus-5-5
 //   DAYMATE_DB=data/daymate.db
-//   SECURE_COOKIES=1                 set when serving over HTTPS
+//   SECURE_COOKIES=1                 force Secure cookies (auto when the request is HTTPS)
+//   TRUST_PROXY=1                    behind nginx/Caddy: trust X-Forwarded-For/-Proto/-Host
+//   PUBLIC_ORIGIN=https://daymate.example.com   the address families use (for the CSRF check)
+//   PUSH=0                           turn push notifications off (on by default)
+//   VAPID_CONTACT=mailto:you@example.com   contact address sent with push messages
 
 import http from 'node:http';
 import { networkInterfaces } from 'node:os';
@@ -15,6 +19,8 @@ import { fileURLToPath } from 'node:url';
 import { openDatabase } from './db.js';
 import { createAssistant } from './assistant.js';
 import { createApp } from './app.js';
+import { loadOrCreateVapidKeys, createPusher } from './push.js';
+import { startScheduler } from './notify.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(here, '..');
@@ -32,12 +38,22 @@ const DB_FILE = resolve(projectRoot, process.env.DAYMATE_DB || 'data/daymate.db'
 const repo = openDatabase(DB_FILE);
 repo.deleteExpiredSessions();
 const assistant = createAssistant(process.env);
+const pushOn = process.env.PUSH !== '0';
+const pusher = createPusher({
+  keys: pushOn ? loadOrCreateVapidKeys(resolve(dirname(DB_FILE), 'vapid.json')) : null,
+  contact: process.env.VAPID_CONTACT || 'mailto:daymate@example.com',
+  repo,
+});
 const app = createApp({
   repo,
   assistant,
+  pusher,
   webRoot: resolve(projectRoot, 'web'),
   secureCookies: process.env.SECURE_COOKIES === '1',
+  trustProxy: process.env.TRUST_PROXY === '1',
+  publicOrigin: process.env.PUBLIC_ORIGIN || null,
 });
+const stopScheduler = startScheduler({ repo, pusher });
 
 const server = http.createServer(app);
 server.listen(PORT, HOST, () => {
@@ -49,10 +65,12 @@ server.listen(PORT, HOST, () => {
   console.log(`  On this computer:   http://localhost:${PORT}`);
   for (const url of lan) console.log(`  On your Wi-Fi:      ${url}`);
   console.log(`  Database:           ${DB_FILE}`);
-  console.log(`  AI reader:          ${assistant.ai ? `on (${assistant.model})` : 'off (add ANTHROPIC_API_KEY to .env to turn it on)'}\n`);
+  console.log(`  AI reader:          ${assistant.ai ? `on (${assistant.model})` : 'off (add ANTHROPIC_API_KEY to .env to turn it on)'}`);
+  console.log(`  Reminders (push):   ${pusher.enabled ? 'on' : 'off'}\n`);
 });
 
 function shutdown() {
+  stopScheduler();
   server.close(() => {
     repo.close();
     process.exit(0);

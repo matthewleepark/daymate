@@ -181,6 +181,7 @@ export function errorText(err) {
     case 'too_many_tries':
     case 'ai_busy': return t('error.busy');
     case 'code_not_found': return t('signin.notFound');
+    case 'code_expired': return t('signin.expired');
     case 'item_not_found': return t('item.gone');
     default: return t('error.generic');
   }
@@ -205,8 +206,8 @@ export async function attempt(fn) {
 }
 
 const globalActions = {
-  'open-item': (el) => openItemSheet(el.dataset.id),
-  'toggle-done': (el) => toggleDone(el.dataset.id, el),
+  'open-item': (el) => openItemSheet(el.dataset.id, el.dataset.date || null),
+  'toggle-done': (el) => toggleDone(el.dataset.id, el, el.dataset.date || null),
   'open-you': () => openYouSheet(),
   'close-sheet': () => sheet.close(),
   skip: () => document.getElementById('view')?.focus(),

@@ -6,7 +6,7 @@ import { icon } from '../ui/icons.js';
 import { esc, pageHeader } from '../ui/html.js';
 import { todoRow } from '../ui/items.js';
 import { refresh, today } from '../app.js';
-import { addDays, compareItems } from '../core/dates.js';
+import { addDays, compareItems, expandItems } from '../core/dates.js';
 import { TODO_KINDS } from '../core/family.js';
 
 let doneOpen = false;
@@ -22,7 +22,8 @@ export function render() {
   const filter = store.prefs.reminderFilter === 'mine' ? 'mine' : 'everyone';
   const mine = (i) => i.responsibleId === me.id || (!i.responsibleId && i.forIds.includes(me.id));
 
-  const all = store.items.filter((i) => TODO_KINDS.includes(i.kind) && (filter === 'everyone' || mine(i)));
+  const all = expandItems(store.items, addDays(td, -60), addDays(td, 60))
+    .filter((i) => TODO_KINDS.includes(i.kind) && (filter === 'everyone' || mine(i)));
   const open = all.filter((i) => !i.done).sort(compareItems);
   const groups = [
     ['late', open.filter((i) => i.date && i.date < td)],
