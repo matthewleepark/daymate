@@ -67,7 +67,7 @@ The `web/` folder also runs with no server. Everything is then saved only on tha
 npm test
 ```
 
-There are 31 tests: the sentence reader, the permission rules, and the whole API end to end.
+There are 50 tests: the sentence reader, the permission rules, the reminder scheduler and calendar feed, and the whole API end to end. A headless-browser walkthrough and the measurements behind it are written up in [docs/TEST-REPORT.md](docs/TEST-REPORT.md).
 
 ---
 
@@ -94,9 +94,11 @@ daymate/
 │  ├─ db.js                  SQLite database and every query
 │  ├─ auth.js                Sessions, invite codes, rate limiting
 │  ├─ permissions.js         Who can see and change what
-│  └─ assistant.js           The Family Memory Assistant (rules + Claude)
+│  ├─ assistant.js           The Family Memory Assistant (rules + Claude)
+│  ├─ push.js, notify.js     Web push (VAPID) and the per-minute reminder scheduler
+│  └─ ics.js                 The private calendar feed (iCalendar)
 ├─ test/                     Automated tests (node --test)
-└─ docs/                     Product blueprint and the user-test script
+└─ docs/                     Blueprint, research, roadmap, audits and the user-test script
 ```
 
 `web/js/core/` holds plain JavaScript with no browser or server code: dates, family rules, the sentence reader and the check-in. Both the app and the server import the same files, so a sentence is understood the same way in both places.
@@ -108,7 +110,7 @@ daymate/
 **The server** (`server/app.js`) is a small Node.js program. Every request goes through the same steps:
 
 1. **Security headers.** These tell the browser to only run Daymate's own scripts and to refuse to be framed by other sites.
-2. **Origin check.** It refuses changes coming from another website. This blocks "cross-site request forgery", where a bad site tries to act on your behalf.
+2. **Origin and app-header check.** Every change must carry the app's own header and come from Daymate's address, so it refuses changes coming from another website. This blocks "cross-site request forgery", where a bad site tries to act on your behalf.
 3. **Find the route.** For example, `POST /api/items` means "add an item".
 4. **Read the JSON body**, with a size limit.
 5. **Who is asking?** It checks the session cookie (below).
@@ -122,7 +124,7 @@ daymate/
 - Creating a family, or joining with an invite code, gives the browser a long random **session token** in an `HttpOnly` cookie. JavaScript on the page can't read that cookie, so a malicious script can't steal it.
 - The database stores only a **SHA-256 hash** of the token. If the database ever leaked, the hashes couldn't be used to sign in.
 - **Invite codes** look like `K7QP-2M4X`. They skip easily confused characters (0/O, 1/I) so a grandparent can read one over the phone.
-- The join endpoint is **rate limited** (20 tries per 15 minutes) so nobody can guess codes.
+- Invite codes are **single-use and expire after 7 days**. Joining is **rate limited** on failures only: per address, per code (ten wrong tries lock the code) and overall, so nobody can guess codes and a family on one Wi-Fi is never locked out by its own success.
 
 **Permissions** (`server/permissions.js`) are checked on the server, so nobody can get around them by editing the app in their browser:
 
@@ -161,6 +163,12 @@ Invite codes and contact details are only shown to parents. Families can never s
 | PATCH / DELETE | `/api/items/:id` | member* | Change, finish or delete (*if allowed) |
 | POST | `/api/understand` | member | Sentence → proposals |
 | POST | `/api/understand/photo` | member | Photo → proposals (needs the AI reader) |
+| GET | `/api/push/key` | anyone | The server's public push key |
+| POST | `/api/push/subscribe`, `/api/push/unsubscribe` | member | Turn reminders on or off for this device |
+| POST | `/api/push/test` | member | Send yourself a test notification |
+| POST | `/api/me/feed` | member | Create or renew your private calendar link |
+| GET | `/api/feed/:token.ics` | link holder | Read-only iCalendar feed of what that person may see |
+| POST | `/api/logout/all` | member | Sign out on every device |
 
 ---
 
@@ -174,18 +182,21 @@ Invite codes and contact details are only shown to parents. Families can never s
 - [x] Review and confirm extracted details (nothing is saved without "Yes, add it")
 - [x] See the family schedule
 - [x] Add and assign reminders
-- [ ] Receive notifications: each item stores *when* to remind, but sending push notifications is next
+- [x] Receive notifications: web push to each person's own devices (check-in, 30 minutes before, morning of, day before), in the family's time zone
 - [x] View the daily Family Check-In (and hear it read aloud)
 
-**Known limits, on purpose for v1:** repeating events ("every Tuesday" is added once and flagged), Apple/Google calendar sync, and push notifications. The rules engine understands English; other languages use the AI reader.
+**Also built since the MVP:** repeating items ("every Tuesday", "weekdays", "every day"; tick or delete one day without touching the series) and a private calendar link per person for Apple, Google or Outlook. On iPhone, reminders need the app added to the Home Screen first; the app explains this.
 
-## Next steps
+**Known limits, on purpose:** monthly repeats, two-way calendar sync, and passkeys. The rules engine understands English; other languages use the AI reader.
 
-1. Run the [first customer test](docs/USER-TESTING.md) with 10–20 families before building more.
-2. Web push notifications for the check-in and per-person reminders.
-3. Repeating events.
-4. Optional Apple/Google calendar sync.
-5. Passkeys or magic-link sign-in to replace long-lived codes.
+## Where this is going
+
+- [docs/CUSTOMER-RESEARCH.md](docs/CUSTOMER-RESEARCH.md) and [docs/COMPETITIVE-ANALYSIS.md](docs/COMPETITIVE-ANALYSIS.md): who this is for, what the market charges and gets wrong, with sources.
+- [docs/UX-AUDIT.md](docs/UX-AUDIT.md) and [docs/TEST-REPORT.md](docs/TEST-REPORT.md): what was checked, what was measured, what is still open.
+- [docs/FEATURE-PRIORITIES.md](docs/FEATURE-PRIORITIES.md) and [docs/PRODUCT-ROADMAP.md](docs/PRODUCT-ROADMAP.md): what to build next and what not to build.
+- [docs/ARCHITECTURE-DECISIONS.md](docs/ARCHITECTURE-DECISIONS.md): why it is built the way it is.
+
+The next step is the [first customer test](docs/USER-TESTING.md) with 10–20 families on a private HTTPS address.
 
 ---
 Matthew

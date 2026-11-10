@@ -15,6 +15,17 @@ export function enter() {
   doneOpen = false;
 }
 
+// A weekly chore should appear once under "Coming up", not eight times.
+function firstOfEachSeries(list) {
+  const seen = new Set();
+  return list.filter((i) => {
+    if ((i.repeat || 'none') === 'none') return true;
+    if (seen.has(i.id)) return false;
+    seen.add(i.id);
+    return true;
+  });
+}
+
 export function render() {
   const td = today();
   const tomorrow = addDays(td, 1);
@@ -29,7 +40,7 @@ export function render() {
     ['late', open.filter((i) => i.date && i.date < td)],
     ['today', open.filter((i) => i.date === td)],
     ['tomorrow', open.filter((i) => i.date === tomorrow)],
-    ['later', open.filter((i) => i.date && i.date > tomorrow)],
+    ['later', firstOfEachSeries(open.filter((i) => i.date && i.date > tomorrow))],
     ['anytime', open.filter((i) => !i.date)],
   ].filter(([, list]) => list.length);
   const done = all.filter((i) => i.done).sort((a, b) => String(b.doneAt || '').localeCompare(String(a.doneAt || ''))).slice(0, 15);

@@ -91,8 +91,10 @@ img { max-width: 100%; display: block; }
 svg { flex: none; }
 
 :focus-visible {
+  /* Two rings: a light gap then the green, so focus is visible on dark buttons too (WCAG 2.4.11). */
   outline: 3px solid var(--focus);
   outline-offset: 3px;
+  box-shadow: 0 0 0 3px var(--paper);
   border-radius: 6px;
 }
 
