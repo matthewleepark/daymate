@@ -1,6 +1,6 @@
 # Test report
 
-**Last updated:** 2026-11-09
+**Last updated:** 2026-11-28
 **Build:** working tree on top of commit `30cd566` (push reminders, repeats, calendar feeds, audit fixes) plus today's Reminders repeat-collapse fix.
 **Environment:** Windows 11, Node 22, Microsoft Edge (headless, Chromium). No cloud services, no API key, no real push endpoints.
 
@@ -75,3 +75,30 @@ Contrast was computed for 60 colour pairs. Every text pair is at least 4.58:1. C
 ## 7. Verdict
 
 Ready for a moderated pilot with real families on a private HTTPS staging URL. Before that: run one screen-reader pass.
+
+## 8. Round 2 (2026-11-28): handoffs, pickups, offline, gestures, display, dark mode
+
+**Automated:** 66 tests, 66 pass. New: `test/attention.test.js` (7: unowned, finished-today, clashes and the passenger rule, touching times, waiting asks on one day of a repeat, week summary, phone numbers), 8 API tests (ask and accept with push both ways; decline hides the item again; who may ask and be asked, cancel; one day of a repeating pickup becomes its own item; claims and their limits; pickup steps notify parents once and "Got them" ticks it off; phone numbers; share fallback), and 1 scheduler test (Sunday preview, English and Spanish).
+
+**Browser (headless Edge, phone 390x844 and tablet 1280x800):**
+
+| Flow | Result |
+|---|---|
+| Sample family Today: ask card, Needs attention (clash, waiting, unowned) | Shown as designed |
+| Ask someone from the item sheet; children blocked for a pickup; note; banner "Waiting for James" | Pass |
+| Answer "Yes, I'll take it" on Today | Card gone, toast shown |
+| Swipe right on a reminder | Marked done with Undo; item sheet did not open |
+| Swipe left | Moved to tomorrow with Undo |
+| Press and hold (right-click) Add | Quick menu with Speak, Picture, Type, Paste |
+| Theme switch to Dark | `data-theme` and the browser bar color update |
+| Offline: tick, add "Buy milk tomorrow", reload with no network | Saved plan shown, banner says 2 changes waiting, both tagged "Not synced yet" |
+| Back online, "Try now" | Banner gone, 0 waiting, the new item is on the server |
+| Grandma Rose joins, pickup in 40 minutes | "Your pickup" card with countdown, Leo, Directions, Call Sarah; On my way and I'm here advance the steps |
+| Kitchen display, light and dark | Clock fits on one line after a fix; next item and arrival tag shown |
+| On-device preview mode (no server) | Ask, claim, week and display all work |
+
+**Bugs found and fixed during this round:** the display's wrapper class collided with the headline style (whole display in the heading font); a focus ring around programmatically focused headings was visible in dark mode; the claim button sat below the call buttons; the display clock wrapped; a notification text key collided with the check-in's.
+
+**Contrast:** 35 new or changed pairs measured, all pass (dark body text 14.5:1, lowest text pair 4.75:1 on the pickup card, control borders 3.5:1).
+
+**Not tested:** real push delivery of the new notifications, the Android share target and app shortcuts (need an installed app on a phone over HTTPS), the screen wake lock on a real tablet, and VoiceOver/TalkBack on the new cards.

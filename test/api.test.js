@@ -393,3 +393,165 @@ test('the sample family loads with a full day', async () => {
   assert.equal(data.snapshot.members.length, 5);
   assert.ok(data.snapshot.items.filter((i) => i.date === '2026-11-08').length >= 5);
 });
+
+// ---------- "can you take this?", "I'll take it", pickup updates, phone numbers ----------
+
+test('can you take this: ask, the asked person sees it and says yes, the asker hears back', async () => {
+  const { parent, byName } = await newFamily();
+  const june = byName['Grandma June'];
+  const grandma = await joinAs(june.inviteCode);
+  const made = await parent('POST', '/api/items', { kind: 'pickup', title: 'Swim pickup', date: '2026-11-20', time: '17:00', forIds: [byName.Kai.id], responsibleId: byName.Pat.id });
+  const id = made.data.itemId;
+
+  // June can't see Pat's pickup yet.
+  let seen = (await grandma('GET', '/api/me')).data.snapshot.items;
+  assert.ok(!seen.some((i) => i.id === id));
+
+  sent.length = 0;
+  const ask = await parent('POST', `/api/items/${id}/ask`, { to: june.id, note: 'I have a late meeting' });
+  assert.equal(ask.status, 200);
+  const asked = ask.data.snapshot.items.find((i) => i.id === id);
+  assert.equal(asked.askTo, june.id);
+  assert.equal(asked.askNote, 'I have a late meeting');
+  assert.deepEqual(sent.map((s) => [s.memberId, s.payload.title]), [[june.id, 'Can you take this?']]);
+  assert.match(sent[0].payload.body, /Pat asks: Swim pickup/);
+  assert.match(sent[0].payload.url, new RegExp(`item=${id}`));
+
+  // Now she can see it, and answer.
+  seen = (await grandma('GET', '/api/me')).data.snapshot.items;
+  assert.ok(seen.some((i) => i.id === id));
+  assert.equal((await parent('POST', `/api/items/${id}/answer`, { accept: true })).status, 403, 'only the asked person answers');
+
+  sent.length = 0;
+  const yes = await grandma('POST', `/api/items/${id}/answer`, { accept: true });
+  assert.equal(yes.status, 200);
+  const taken = yes.data.snapshot.items.find((i) => i.id === id);
+  assert.equal(taken.responsibleId, june.id);
+  assert.equal(taken.askTo, null);
+  assert.deepEqual(sent.map((s) => [s.memberId, s.payload.title]), [[byName.Pat.id, 'Grandma June will take it']]);
+});
+
+test('can you take this: saying no keeps the owner, tells the asker, and hides it again', async () => {
+  const { parent, byName } = await newFamily();
+  const june = byName['Grandma June'];
+  const grandma = await joinAs(june.inviteCode);
+  const { data } = await parent('POST', '/api/items', { kind: 'pickup', title: 'Late pickup', date: '2026-11-21', time: '18:00', forIds: [byName.Kai.id], responsibleId: byName.Pat.id });
+  await parent('POST', `/api/items/${data.itemId}/ask`, { to: june.id });
+  sent.length = 0;
+  const no = await grandma('POST', `/api/items/${data.itemId}/answer`, { accept: false });
+  assert.equal(no.status, 200);
+  assert.ok(!no.data.snapshot.items.some((i) => i.id === data.itemId), 'no longer involved, so no longer visible');
+  assert.equal(sent[0].payload.title, 'Grandma June can’t take it');
+  const pat = (await parent('GET', '/api/me')).data.snapshot.items.find((i) => i.id === data.itemId);
+  assert.equal(pat.responsibleId, byName.Pat.id);
+  assert.equal(pat.askTo, null);
+});
+
+test('can you take this: who may ask, who may be asked, and taking the question back', async () => {
+  const { parent, byName } = await newFamily();
+  const june = byName['Grandma June'];
+  const grandma = await joinAs(june.inviteCode);
+  const { data } = await parent('POST', '/api/items', { kind: 'pickup', title: 'Pickup', date: '2026-11-22', time: '15:00', forIds: [byName.Kai.id], responsibleId: byName.Pat.id });
+  const id = data.itemId;
+
+  assert.equal((await parent('POST', `/api/items/${id}/ask`, { to: byName.Kai.id })).status, 403, 'a child is never asked to drive');
+  assert.equal((await parent('POST', `/api/items/${id}/ask`, { to: byName.Pat.id })).status, 400, 'not yourself');
+  assert.equal((await parent('POST', `/api/items/${id}/ask`, { to: 'nobody' })).status, 404);
+  assert.equal((await grandma('POST', `/api/items/${id}/ask`, { to: byName.Kai.id })).status, 404, 'June cannot even see it');
+
+  await parent('POST', `/api/items/${id}/ask`, { to: june.id });
+  assert.equal((await grandma('DELETE', `/api/items/${id}/ask`)).status, 403, 'the asked person answers; she does not cancel');
+  const back = await parent('DELETE', `/api/items/${id}/ask`);
+  assert.equal(back.status, 200);
+  assert.equal(back.data.snapshot.items.find((i) => i.id === id).askTo, null);
+
+  // A child can be asked to take their own chore.
+  const chore = await parent('POST', '/api/items', { kind: 'task', title: 'Feed the cat', date: '2026-11-22', forIds: [byName.Kai.id] });
+  assert.equal((await parent('POST', `/api/items/${chore.data.itemId}/ask`, { to: byName.Kai.id })).status, 200);
+});
+
+test('can you take this: one day of a repeating pickup becomes its own item, and the series skips that day', async () => {
+  const { parent, byName } = await newFamily();
+  const june = byName['Grandma June'];
+  const grandma = await joinAs(june.inviteCode);
+  const { data } = await parent('POST', '/api/items', { kind: 'pickup', title: 'Swim pickup', date: '2026-11-17', time: '17:00', repeat: 'weekly', forIds: [byName.Kai.id], responsibleId: byName.Pat.id });
+  const id = data.itemId;
+  assert.equal((await parent('POST', `/api/items/${id}/ask`, { to: june.id })).status, 400, 'which day? (or every: true)');
+  assert.equal((await parent('POST', `/api/items/${id}/ask`, { to: june.id, date: '2026-11-25' })).status, 400, 'not a day it happens');
+  assert.equal((await parent('POST', `/api/items/${id}/ask`, { to: june.id, date: '2026-11-24' })).status, 200);
+
+  const yes = await grandma('POST', `/api/items/${id}/answer`, { accept: true });
+  assert.notEqual(yes.data.itemId, id);
+  const copy = yes.data.snapshot.items.find((i) => i.id === yes.data.itemId);
+  assert.deepEqual([copy.date, copy.responsibleId, copy.repeat], ['2026-11-24', june.id, 'none']);
+  const series = (await parent('GET', '/api/me')).data.snapshot.items.find((i) => i.id === id);
+  assert.deepEqual(series.skipDates, ['2026-11-24']);
+  assert.equal(series.responsibleId, byName.Pat.id, 'every other week stays with Pat');
+});
+
+test('I will take it: anyone who can see an unowned item can claim it, within their limits', async () => {
+  const { parent, byName, snapshot } = await newFamily();
+  // Give Kai a login.
+  const code = (await parent('POST', `/api/members/${byName.Kai.id}/invite`, {})).data.snapshot.members.find((m) => m.id === byName.Kai.id).inviteCode;
+  const kai = await joinAs(code);
+  const chore = await parent('POST', '/api/items', { kind: 'task', title: 'Tidy room', date: '2026-11-20', forIds: [byName.Kai.id] });
+  const pickup = await parent('POST', '/api/items', { kind: 'pickup', title: 'Pickup', date: '2026-11-20', time: '15:00', forIds: [byName.Kai.id] });
+
+  assert.equal((await kai('POST', `/api/items/${pickup.data.itemId}/claim`, {})).status, 403, 'children never take pickups');
+  sent.length = 0;
+  const mine = await kai('POST', `/api/items/${chore.data.itemId}/claim`, {});
+  assert.equal(mine.status, 200);
+  assert.equal(mine.data.snapshot.items.find((i) => i.id === chore.data.itemId).responsibleId, byName.Kai.id);
+  assert.deepEqual(sent.map((s) => [s.memberId, s.payload.title]), [[snapshot.meId, 'Kai is taking care of it']]);
+  assert.equal((await parent('POST', `/api/items/${chore.data.itemId}/claim`, {})).status, 403, 'already taken');
+  assert.equal((await parent('POST', `/api/items/${pickup.data.itemId}/claim`, {})).status, 200);
+});
+
+test('pickup updates: only the driver, the parents hear each step once, and "got them" ticks it off', async () => {
+  const { parent, byName } = await newFamily();
+  const june = byName['Grandma June'];
+  const grandma = await joinAs(june.inviteCode);
+  const { data } = await parent('POST', '/api/items', { kind: 'pickup', title: 'School pickup', date: '2026-11-20', time: '15:15', location: 'Lincoln Elementary', forIds: [byName.Kai.id], responsibleId: june.id });
+  const id = data.itemId;
+
+  assert.equal((await parent('POST', `/api/items/${id}/pickup`, { status: 'onway' })).status, 403, 'only the person driving');
+  assert.equal((await grandma('POST', `/api/items/${id}/pickup`, { status: 'teleported' })).status, 400);
+
+  sent.length = 0;
+  const onway = await grandma('POST', `/api/items/${id}/pickup`, { status: 'onway' });
+  assert.equal(onway.status, 200);
+  assert.equal(onway.data.snapshot.items.find((i) => i.id === id).pickupStatus, 'onway');
+  assert.deepEqual(sent.map((s) => [s.memberId, s.payload.title]), [[byName.Pat.id, 'Grandma June is on the way']]);
+  assert.match(sent[0].payload.body, /School pickup · Lincoln Elementary/);
+  await grandma('POST', `/api/items/${id}/pickup`, { status: 'onway' });
+  assert.equal(sent.length, 1, 'a second tap on the same step does not notify again');
+
+  const done = await grandma('POST', `/api/items/${id}/pickup`, { status: 'done' });
+  const item = done.data.snapshot.items.find((i) => i.id === id);
+  assert.equal(item.done, true);
+  assert.equal(item.doneBy, june.id);
+  assert.equal(sent.at(-1).payload.title, 'Grandma June picked up Kai');
+});
+
+test('phone numbers: you set your own, the family can see it, parents can set others, nonsense is refused', async () => {
+  const { parent, byName } = await newFamily();
+  const june = byName['Grandma June'];
+  const grandma = await joinAs(june.inviteCode);
+  const set = await parent('PATCH', '/api/me', { phone: '+1 (555) 123-4567' });
+  assert.equal(set.status, 200);
+  const seenByJune = (await grandma('GET', '/api/me')).data.snapshot.members.find((m) => m.id === byName.Pat.id);
+  assert.equal(seenByJune.phone, '+1 (555) 123-4567');
+  assert.equal(seenByJune.contact, undefined, 'private contact notes stay private');
+  assert.equal((await grandma('PATCH', '/api/me', { phone: 'call me maybe' })).status, 400);
+  assert.equal((await parent('PATCH', `/api/members/${june.id}`, { phone: '555 987 6543' })).status, 200);
+  assert.equal((await grandma('GET', '/api/me')).data.snapshot.members.find((m) => m.id === june.id).phone, '555 987 6543');
+  assert.equal((await grandma('PATCH', `/api/members/${june.id}`, { phone: '555 000 0000' })).status, 403, 'only parents edit other people');
+  const cleared = await parent('PATCH', '/api/me', { phone: '' });
+  assert.equal(cleared.data.snapshot.members.find((m) => m.id === byName.Pat.id).phone, null);
+});
+
+test('sharing to Daymate before the app is installed just opens Add', async () => {
+  const res = await fetch(`${base}/share-target`, { method: 'POST', redirect: 'manual' });
+  assert.equal(res.status, 303);
+  assert.equal(res.headers.get('location'), './#/add');
+});

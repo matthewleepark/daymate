@@ -67,7 +67,7 @@ The `web/` folder also runs with no server. Everything is then saved only on tha
 npm test
 ```
 
-There are 50 tests: the sentence reader, the permission rules, the reminder scheduler and calendar feed, and the whole API end to end. A headless-browser walkthrough and the measurements behind it are written up in [docs/TEST-REPORT.md](docs/TEST-REPORT.md).
+There are 66 tests: the sentence reader, the permission rules, the reminder scheduler and calendar feed, "needs attention", handoffs and pickup updates, and the whole API end to end. A headless-browser walkthrough and the measurements behind it are written up in [docs/TEST-REPORT.md](docs/TEST-REPORT.md).
 
 ---
 
@@ -81,6 +81,7 @@ daymate/
 │  ├─ js/
 │  │  ├─ main.js, app.js     Start-up, router, shared navigation, event wiring
 │  │  ├─ store.js            Picks where data lives: the server, or this device
+│  │  ├─ sync.js             Offline: the saved plan, the outbox, and quiet refreshes
 │  │  ├─ i18n.js             English + Spanish, dates/times per region
 │  │  ├─ screens/            One file per screen
 │  │  ├─ ui/                 Shared pieces: item rows, sheets, settings, invites
@@ -169,6 +170,11 @@ Invite codes and contact details are only shown to parents. Families can never s
 | POST | `/api/me/feed` | member | Create or renew your private calendar link |
 | GET | `/api/feed/:token.ics` | link holder | Read-only iCalendar feed of what that person may see |
 | POST | `/api/logout/all` | member | Sign out on every device |
+| PATCH | `/api/me` | member | Your own phone number (shared with your family for pickups) |
+| POST / DELETE | `/api/items/:id/ask` | editor | "Can you take this?" to someone / take the question back |
+| POST | `/api/items/:id/answer` | the asked person | Yes or no |
+| POST | `/api/items/:id/claim` | member | "I'll take it" for something nobody is taking care of |
+| POST | `/api/items/:id/pickup` | the driver | On my way, I'm here, Got them |
 
 ---
 
@@ -187,7 +193,18 @@ Invite codes and contact details are only shown to parents. Families can never s
 
 **Also built since the MVP:** repeating items ("every Tuesday", "weekdays", "every day"; tick or delete one day without touching the series) and a private calendar link per person for Apple, Google or Outlook. On iPhone, reminders need the app added to the Home Screen first; the app explains this.
 
-**Known limits, on purpose:** monthly repeats, two-way calendar sync, and passkeys. The rules engine understands English; other languages use the AI reader.
+### What makes Daymate different
+
+- **"Can you take this?"** Ask another adult (or a child, for their own chores) to take something. They answer with one tap, and you get a notification either way. For one day of a repeating pickup, only that day changes hands. Anything with nobody on it has an **"I'll take it"** button.
+- **Needs attention.** Today shows what in the next 7 days has nobody taking care of it, who is down for two things at once, and which questions are still waiting for an answer.
+- **The week ahead** (`#/week`): a bar chart of how busy each day is, the open issues, and the plan day by day. On Sunday at 7 PM the parents get it as a notification.
+- **Grandparent-first pickups.** The person doing a pickup gets a "Your pickup" card on Today up to 3 hours before: who, where, a countdown, **Directions**, **Call** the parent, and three big steps (**On my way**, **I'm here**, **Got them**) that notify the parents. Everyone sees the progress on the timeline.
+- **Works without signal.** In server mode the last plan is saved on the phone. Offline, a calm banner says how old it is, and ticking things off, adding something (read by the on-device rules) and pickup updates are saved and sent when the connection returns. The plan also refreshes itself every minute and when the app comes back to the front.
+- **Made for phones.** Swipe a reminder right to finish it or left to move it to tomorrow. Pull down to refresh. Press and hold Add for quick actions (speak, photo, type, paste). Paste what you copied from a school email or group chat. On Android, share a photo or text straight to Daymate, and long-press the app icon for shortcuts.
+- **Kitchen display** (`#/display`): any old tablet becomes the family calendar on the wall. Big clock, today, don't forget, tomorrow. It keeps the screen awake, refreshes itself and goes dark at night.
+- **Dark mode**, automatic or chosen in Settings, with every color pair measured against WCAG AA.
+
+**Known limits, on purpose:** monthly repeats, two-way calendar sync, and passkeys. The rules engine understands English; other languages use the AI reader. iPhone web apps can't use the Share menu, home-screen widgets or icon shortcuts; those work on Android.
 
 ## Where this is going
 

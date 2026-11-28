@@ -7,6 +7,7 @@ import { esc, avatar } from './html.js';
 import { sheet, toast } from './overlay.js';
 import { attempt, refresh, go } from '../app.js';
 import { pushState, enablePush, disablePush, isSubscribed } from '../push.js';
+import { applyTheme } from './theme.js';
 
 let pushOn = false;
 
@@ -62,6 +63,7 @@ function feedSection() {
 }
 
 const SIZES = ['regular', 'large', 'larger'];
+const THEMES = [['auto', 'contrast'], ['light', 'sun'], ['dark', 'moon']];
 
 function view() {
   const me = store.me;
@@ -88,6 +90,22 @@ function view() {
       </div>
     </div>
 
+    <div class="field">
+      <span class="label" id="y-theme">${esc(t('you.theme'))}</span>
+      <div class="segmented segmented-icons" role="group" aria-labelledby="y-theme">
+        ${THEMES.map(([key, ic]) => `<button type="button" data-action="you-theme" data-theme="${key}" aria-pressed="${(store.prefs.theme || 'auto') === key}">${icon(ic, { size: 18 })}<span>${esc(t(`you.theme.${key}`))}</span></button>`).join('')}
+      </div>
+    </div>
+
+    <form class="field" data-submit="you-phone">
+      <label class="label" for="y-phone">${icon('phone', { size: 18, cls: 'inline' })} ${esc(t('phone.label'))} <span class="muted">(${esc(t('optional'))})</span></label>
+      <div class="inline-form">
+        <input class="input" type="tel" id="y-phone" name="phone" maxlength="25" autocomplete="tel" inputmode="tel" value="${esc(me.phone || '')}" placeholder="${esc(t('phone.placeholder'))}">
+        <button class="btn btn-secondary" type="submit">${esc(t('save'))}</button>
+      </div>
+      <p class="help">${esc(t('phone.help'))}</p>
+    </form>
+
     <form class="field" data-submit="you-checkin">
       <label class="label" for="y-checkin">${esc(t('you.checkin'))}</label>
       <div class="inline-form">
@@ -107,6 +125,12 @@ function view() {
 
     ${pushSection()}
     ${feedSection()}
+
+    <div class="sheet-section">
+      <h3>${icon('monitor', { size: 20 })}${esc(t('display.title'))}</h3>
+      <p class="help">${esc(t('display.help'))}</p>
+      <button class="btn btn-secondary btn-block" type="button" data-action="you-display" style="margin-top:.7rem">${icon('monitor')}<span>${esc(t('display.start'))}</span></button>
+    </div>
 
     ${server ? `<div class="sheet-section">
       <h3>${icon('refresh', { size: 20 })}${esc(t('you.device'))}</h3>
@@ -198,6 +222,23 @@ export function openYouSheet() {
       store.setPrefs({ lang: el.value });
       refresh();
       sheet.update(view());
+    },
+    'you-theme': (el) => {
+      store.setPrefs({ theme: el.dataset.theme });
+      applyTheme(el.dataset.theme);
+      sheet.update(view());
+    },
+    'you-phone': async (form) => {
+      const phone = String(new FormData(form).get('phone') || '').trim();
+      const ok = await attempt(() => store.apply(store.repo.updateMe({ phone })));
+      if (ok) {
+        toast(t(phone ? 'phone.saved' : 'phone.removed'));
+        sheet.update(view());
+      }
+    },
+    'you-display': () => {
+      sheet.close();
+      go('/display');
     },
     'you-size': (el) => {
       const size = el.dataset.size;

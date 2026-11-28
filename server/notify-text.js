@@ -18,6 +18,21 @@ const TEXT = {
     forWho: (names) => `for ${names}`,
     where: (place) => `at ${place}`,
     timeLabel: { morning: 'in the morning', afternoon: 'in the afternoon', evening: 'in the evening', tonight: 'tonight', beforeSchool: 'before school', afterSchool: 'after school', beforeWork: 'before work', afterWork: 'after work', lunch: 'at lunchtime', dinner: 'at dinnertime', bedtime: 'at bedtime' },
+    askTitle: 'Can you take this?',
+    askBody: (by, what, note) => `${by} asks: ${what}${note ? ` · “${note}”` : ''}`,
+    askYes: (name) => `${name} will take it`,
+    askNo: (name) => `${name} can’t take it`,
+    askNoBody: (what) => `${what}. It still needs someone.`,
+    claimed: (name) => `${name} is taking care of it`,
+    pickupStatus: { onway: (name) => `${name} is on the way`, here: (name) => `${name} has arrived`, done: (name, kids) => `${name} picked up ${kids || 'everyone'}` },
+    and: 'and',
+    weekTitle: 'The week ahead',
+    weekBody: (s) => [
+      s.total === 1 ? '1 thing planned.' : `${s.total} things planned.`,
+      s.unowned ? (s.unowned === 1 ? '1 needs someone to take care of it.' : `${s.unowned} need someone to take care of them.`) : 'Everything has someone.',
+      s.clashes ? (s.clashes === 1 ? '1 clash to sort out.' : `${s.clashes} clashes to sort out.`) : '',
+      s.busiest ? `Busiest day: ${s.busiestName}.` : '',
+    ].filter(Boolean).join(' '),
   },
   es: {
     appName: 'Daymate',
@@ -35,8 +50,45 @@ const TEXT = {
     forWho: (names) => `para ${names}`,
     where: (place) => `en ${place}`,
     timeLabel: { morning: 'por la mañana', afternoon: 'por la tarde', evening: 'al anochecer', tonight: 'esta noche', beforeSchool: 'antes del colegio', afterSchool: 'después del colegio', beforeWork: 'antes del trabajo', afterWork: 'después del trabajo', lunch: 'a la hora de comer', dinner: 'a la hora de cenar', bedtime: 'a la hora de dormir' },
+    askTitle: '¿Puedes encargarte?',
+    askBody: (by, what, note) => `${by} pregunta: ${what}${note ? ` · «${note}»` : ''}`,
+    askYes: (name) => `${name} se encarga`,
+    askNo: (name) => `${name} no puede`,
+    askNoBody: (what) => `${what}. Todavía necesita a alguien.`,
+    claimed: (name) => `${name} se encarga`,
+    pickupStatus: { onway: (name) => `${name} va en camino`, here: (name) => `${name} ya llegó`, done: (name, kids) => `${name} recogió a ${kids || 'todos'}` },
+    and: 'y',
+    weekTitle: 'La semana que viene',
+    weekBody: (s) => [
+      s.total === 1 ? '1 cosa planeada.' : `${s.total} cosas planeadas.`,
+      s.unowned ? (s.unowned === 1 ? '1 necesita a alguien que se encargue.' : `${s.unowned} necesitan a alguien que se encargue.`) : 'Todo tiene a alguien.',
+      s.clashes ? (s.clashes === 1 ? '1 choque de horarios.' : `${s.clashes} choques de horarios.`) : '',
+      s.busiest ? `Día más ocupado: ${s.busiestName}.` : '',
+    ].filter(Boolean).join(' '),
   },
 };
+
+function dayWord(t, lang, date, today) {
+  if (!date) return '';
+  if (date === today) return t.today;
+  const [ty, tm, td] = today.split('-').map(Number);
+  const [y, m, d] = date.split('-').map(Number);
+  const diff = Math.round((new Date(y, m - 1, d) - new Date(ty, tm - 1, td)) / 86400000);
+  if (diff === 1) return t.tomorrow;
+  const opts = diff > 1 && diff < 7 ? { weekday: 'long' } : { weekday: 'short', month: 'short', day: 'numeric' };
+  return new Intl.DateTimeFormat(lang === 'es' ? 'es-ES' : 'en-US', opts).format(new Date(y, m - 1, d));
+}
+
+function joinNames(t, list) {
+  if (list.length <= 1) return list.join('');
+  return `${list.slice(0, -1).join(', ')} ${t.and} ${list[list.length - 1]}`;
+}
+
+/** "School pickup · tomorrow at 3:15 PM" */
+function whatAndWhen(t, lang, item, today) {
+  const bits = [dayWord(t, lang, item.date, today), when(t, lang, item)].filter(Boolean).join(' ');
+  return bits ? `${item.title} · ${bits}` : item.title;
+}
 
 function fmtTime(lang, hhmm) {
   const [h, m] = hhmm.split(':').map(Number);
@@ -70,6 +122,34 @@ export function notificationText(lang, kind, data) {
       }
     });
     return { title: ci.evening ? t.checkinTitleEvening : t.checkinTitle, body: lines.join(' '), url: '#/today', tag: `checkin-${data.today}` };
+  }
+
+  if (kind === 'week') {
+    const s = data.summary;
+    const busiestName = s.busiest
+      ? new Intl.DateTimeFormat(lang === 'es' ? 'es-ES' : 'en-US', { weekday: 'long' }).format(new Date(`${s.busiest.date}T12:00:00`))
+      : '';
+    return { title: t.weekTitle, body: t.weekBody({ ...s, busiestName }), url: '#/week', tag: `week-${data.today}` };
+  }
+
+  if (kind === 'ask' || kind === 'askYes' || kind === 'askNo' || kind === 'claimed') {
+    const item = data.item;
+    const what = whatAndWhen(t, lang, item, data.today);
+    const by = name(data.byId);
+    const url = `#/today?item=${encodeURIComponent(item.id)}${data.date ? `&date=${data.date}` : ''}`;
+    if (kind === 'ask') return { title: t.askTitle, body: t.askBody(by, what, data.note), url, tag: `ask-${item.id}` };
+    if (kind === 'askYes') return { title: t.askYes(by), body: what, url, tag: `ask-${item.id}` };
+    if (kind === 'askNo') return { title: t.askNo(by), body: t.askNoBody(what), url, tag: `ask-${item.id}` };
+    return { title: t.claimed(by), body: what, url, tag: `claim-${item.id}` };
+  }
+
+  if (kind === 'pickup') {
+    const item = data.item;
+    const by = name(data.byId);
+    const kids = joinNames(t, item.forIds.map(name).filter(Boolean));
+    const title = data.status === 'done' ? t.pickupStatus.done(by, kids) : t.pickupStatus[data.status](by);
+    const body = [item.title, item.location].filter(Boolean).join(' · ');
+    return { title, body, url: '#/today', tag: `pickup-${item.id}-${data.date}` };
   }
 
   const item = data.item;

@@ -3,6 +3,19 @@
 **Last updated:** 2026-11-09
 **Scoring.** Each candidate is scored 1 to 5 on customer impact, how often the problem occurs, ease of use for the least technical family member, accessibility benefit, competitive differentiation, technical feasibility, low development cost, and privacy and security safety. The total (max 40) is a guide, not a verdict. The evidence column says whether the need comes from published research (R), from this project's own testing (T) or is a hypothesis (H). No Daymate user data exists yet.
 
+## 0. Built on 2026-11-28
+
+| Was | Feature | Notes |
+|---|---|---|
+| new | "Can you take this?" handoffs and "I'll take it" | Push to the person asked and back to the asker; one day of a repeat changes hands on its own |
+| new | Needs attention (unowned, clashes, waiting) and The week ahead | Shared logic in `web/js/core/attention.js`; Sunday 7 PM preview for parents |
+| new | Pickup card with Directions, Call and On my way / I'm here / Got them | Parents notified at each step; family-visible phone numbers |
+| new | Offline: saved plan, outbox, quiet refresh | See ADR-14 |
+| H1 | Kitchen display mode | Wake lock, auto-refresh, dark at night |
+| H5 | Share to Daymate (Android) and app shortcuts | iPhone web apps can't receive shares; "Paste what you copied" covers it there |
+| new | Swipe to finish or move to tomorrow, pull to refresh, press-and-hold Add, paste to add | Every gesture has a button that does the same |
+| new | Dark mode | Auto, Light or Dark in Settings |
+
 ## 1. Critical (before the pilot)
 
 | # | Improvement | Problem it solves | Who | Score | Evidence | Size |

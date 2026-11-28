@@ -12,14 +12,18 @@
 //     people it is for; if nobody is, to the parents. Never to everyone.
 //   - Reminder timing: atTime, before30 (30 minutes before), morningOf (at
 //     the check-in time), dayBefore (the evening before, 18:00).
+//   - Sunday at 19:00 the parents get a preview of the week ahead: how much is
+//     planned, what has nobody taking care of it, and any clashes.
 
-import { expandItems, addDays, minutesToTime, timeToMinutes, compareItems } from '../web/js/core/dates.js';
+import { expandItems, addDays, minutesToTime, timeToMinutes, compareItems, weekdayOf } from '../web/js/core/dates.js';
+import { weekSummary } from '../web/js/core/attention.js';
 import { SCHEDULED_KINDS, TODO_KINDS } from '../web/js/core/family.js';
 import { canSeeItem } from './permissions.js';
 import { buildCheckIn } from '../web/js/core/checkin.js';
 import { notificationText } from './notify-text.js';
 
 const CATCH_UP_MINUTES = 10; // after a restart, send anything due in the last 10 minutes
+export const WEEK_PREVIEW_TIME = '19:00'; // Sunday evening, family's local time
 
 /** "YYYY-MM-DD" and "HH:MM" for a moment in a given IANA time zone. */
 export function localNow(timeZone, now = new Date()) {
@@ -88,7 +92,21 @@ export function dueNotifications({ household, members, items, today, nowTime }) 
     }
   }
 
-  // 2. Item reminders (today's and tomorrow's occurrences can fire today)
+  // 2. Sunday evening: the week ahead, for the people who run the family
+  if (weekdayOf(today) === 0 && isDue({ date: today, time: WEEK_PREVIEW_TIME }, today, nowTime)) {
+    for (const m of members.filter((x) => x.isManager)) {
+      const visible = items.filter((it) => canSeeItem(m, it));
+      const summary = weekSummary({ items: visible, today: addDays(today, 1), days: 7 });
+      if (summary.total === 0) continue;
+      out.push({
+        key: `week|${m.id}|${today}`,
+        memberId: m.id,
+        payload: notificationText(lang, 'week', { summary, members, today }),
+      });
+    }
+  }
+
+  // 3. Item reminders (today's and tomorrow's occurrences can fire today)
   const occurrences = expandItems(items.filter((it) => it.remind && it.remind !== 'none'), today, addDays(today, 1));
   for (const occ of occurrences) {
     if (occ.done) continue;

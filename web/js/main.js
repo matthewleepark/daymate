@@ -3,8 +3,10 @@
 import { store } from './store.js';
 import { initI18n } from './i18n.js';
 import { startApp } from './app.js';
+import { applyTheme } from './ui/theme.js';
 
 document.documentElement.dataset.text = store.prefs.textSize || 'regular';
+applyTheme(store.prefs.theme);
 initI18n(store.prefs.lang);
 await store.init();
 startApp();

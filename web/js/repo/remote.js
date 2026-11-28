@@ -66,6 +66,14 @@ export function createRemoteRepo({ ai, push = false }) {
     updateItem: (id, patch) => api('PATCH', `/items/${encodeURIComponent(id)}`, patch),
     removeItem: (id, date) => api('DELETE', `/items/${encodeURIComponent(id)}${date ? `?date=${encodeURIComponent(date)}` : ''}`),
 
+    // "Can you take this?", "I'll take it" and pickup updates
+    askSomeone: (id, { to, note, date, every }) => api('POST', `/items/${encodeURIComponent(id)}/ask`, { to, note, date, every }),
+    cancelAsk: (id) => api('DELETE', `/items/${encodeURIComponent(id)}/ask`),
+    answerAsk: (id, accept) => api('POST', `/items/${encodeURIComponent(id)}/answer`, { accept }),
+    claim: (id, { date, every } = {}) => api('POST', `/items/${encodeURIComponent(id)}/claim`, { date, every }),
+    pickupStatus: (id, { status, date }) => api('POST', `/items/${encodeURIComponent(id)}/pickup`, { status, date }),
+    updateMe: (patch) => api('PATCH', '/me', patch),
+
     pushKey: () => api('GET', '/push/key'),
     pushSubscribe: (subscription) => api('POST', '/push/subscribe', { subscription }),
     pushUnsubscribe: (endpoint) => api('POST', '/push/unsubscribe', { endpoint }),

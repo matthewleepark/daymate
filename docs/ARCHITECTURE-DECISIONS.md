@@ -66,6 +66,24 @@ Short records of the decisions that shape Daymate, with the reasoning and what w
 **Decision.** 18 px base text, 54 px buttons, Atkinson Hyperlegible, measured contrast of at least 4.5:1 for text and 3:1 for control borders, the same navigation on every screen. A text-size control exists on top.
 **Why.** Published research on older adults shows accessibility settings go unused because they are hard to find. Defaults reach everyone.
 
+## ADR-14 Offline: a saved snapshot and an outbox, not a sync engine
+**Decision.** In server mode `web/js/sync.js` saves every snapshot the server sends to `localStorage`. When the server can't be reached the app shows that snapshot with an "Offline" banner. Only three kinds of change are queued while offline: ticking something off, adding something, and pickup updates. They go into an outbox and are sent in order when the connection returns; new items get temporary ids that are mapped to real ones as the outbox drains. Everything else says it needs a connection.
+**Why.** These are the things people do in a hurry in places with bad signal. A full sync engine (CRDTs, conflict resolution) would be most of the codebase. The server stays the single source of truth and re-checks every queued change, so a change the server refuses is simply dropped.
+**Consequences.** The family's plan is stored on the device; it is cleared on sign out, on "sign out everywhere", on delete, and when a session turns out to have expired. The plan also refreshes itself every minute while visible, which is what makes handoff answers appear without a manual refresh.
+
+## ADR-15 Handoffs are fields on the item; one day of a repeat becomes its own item
+**Decision.** A "can you take this?" request is five columns on the item (`ask_to`, `ask_by`, `ask_at`, `ask_note`, `ask_date`), so there is at most one open question per item. Accepting for one day of a repeating item creates a one-off copy for that day owned by the new person and adds the day to the series' `skipDates`. Claiming one day works the same way.
+**Why.** Families ask about one thing at a time. A separate requests table would add joins and states (expired, superseded) nobody needs yet. Copy-and-skip reuses the repeat model that already exists, so the calendar feed, reminders and check-in all understand the result with no new code.
+**Consequences.** The person asked can see the item while the question is open (`isInvolved` includes `askTo`). Changing the owner by editing clears an open question. Answers are pushed immediately rather than through the scheduler.
+
+## ADR-16 Phone numbers are shared with the family on purpose
+**Decision.** Each member may add a phone number, and every family member can see it. The older `contact` field stays visible to parents only.
+**Why.** The "Call Sarah" button on a pickup is the point: a grandparent at the school gate needs to reach the parent. A number is only stored if the person (or a parent) types one in.
+
+## ADR-17 Dark mode by tokens
+**Decision.** Every color is a CSS custom property. Dark mode redefines the tokens under `prefers-color-scheme: dark` (unless the person chose Light) and under `data-theme="dark"`. Hard-coded colors were replaced with tokens such as `--on-accent`, `--clay-ink` and `--tabbar-bg`. The kitchen display forces dark between 9 PM and 6 AM.
+**Why.** One switch, no duplicated component styles, and contrast can be checked token by token (all 35 checked pairs pass AA in both themes).
+
 ## Decisions deliberately not taken
 - **No TypeScript, no framework, no bundler** until the codebase stops being readable without them.
 - **No ORM.** SQL in one file is clearer.

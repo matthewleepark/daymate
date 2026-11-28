@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS members (
   invite_expires_at TEXT,
   feed_token    TEXT UNIQUE,
   contact       TEXT,
+  phone         TEXT,
   joined_at     TEXT,
   created_at    TEXT NOT NULL
 );
@@ -66,6 +67,15 @@ CREATE TABLE IF NOT EXISTS items (
   repeat_until    TEXT,
   skip_dates      TEXT NOT NULL DEFAULT '[]',
   done_dates      TEXT NOT NULL DEFAULT '[]',
+  ask_to          TEXT,
+  ask_by          TEXT,
+  ask_at          TEXT,
+  ask_note        TEXT,
+  ask_date        TEXT,
+  pickup_status       TEXT,
+  pickup_status_at    TEXT,
+  pickup_status_date  TEXT,
+  pickup_status_by    TEXT,
   created_at      TEXT NOT NULL,
   updated_at      TEXT NOT NULL
 );
@@ -98,6 +108,16 @@ const MIGRATIONS = [
   ['items', 'repeat_until', 'TEXT'],
   ['items', 'skip_dates', "TEXT NOT NULL DEFAULT '[]'"],
   ['items', 'done_dates', "TEXT NOT NULL DEFAULT '[]'"],
+  ['members', 'phone', 'TEXT'],
+  ['items', 'ask_to', 'TEXT'],
+  ['items', 'ask_by', 'TEXT'],
+  ['items', 'ask_at', 'TEXT'],
+  ['items', 'ask_note', 'TEXT'],
+  ['items', 'ask_date', 'TEXT'],
+  ['items', 'pickup_status', 'TEXT'],
+  ['items', 'pickup_status_at', 'TEXT'],
+  ['items', 'pickup_status_date', 'TEXT'],
+  ['items', 'pickup_status_by', 'TEXT'],
 ];
 
 function migrate(db) {
@@ -137,6 +157,7 @@ function memberFromRow(r) {
     inviteExpiresAt: r.invite_expires_at,
     feedToken: r.feed_token,
     contact: r.contact,
+    phone: r.phone || null,
     joined: Boolean(r.joined_at),
     createdAt: r.created_at,
   };
@@ -166,6 +187,15 @@ function itemFromRow(r) {
     repeatUntil: r.repeat_until,
     skipDates: safeJson(r.skip_dates, []),
     doneDates: safeJson(r.done_dates, []),
+    askTo: r.ask_to || null,
+    askBy: r.ask_by || null,
+    askAt: r.ask_at || null,
+    askNote: r.ask_note || null,
+    askDate: r.ask_date || null,
+    pickupStatus: r.pickup_status || null,
+    pickupStatusAt: r.pickup_status_at || null,
+    pickupStatusDate: r.pickup_status_date || null,
+    pickupStatusBy: r.pickup_status_by || null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -203,6 +233,7 @@ function createRepository(db) {
     itemsMentioning: sql(`SELECT id, for_ids, done_by, created_by FROM items WHERE household_id = ? AND (for_ids LIKE ? OR done_by = ? OR created_by = ?)`),
     rewriteItemPeople: sql('UPDATE items SET for_ids = ?, done_by = ?, created_by = ? WHERE id = ?'),
     setFeedToken: sql('UPDATE members SET feed_token = ? WHERE id = ?'),
+    setPhone: sql('UPDATE members SET phone = ? WHERE id = ?'),
     memberByFeedToken: sql('SELECT * FROM members WHERE feed_token = ?'),
     markJoined: sql('UPDATE members SET joined_at = COALESCE(joined_at, ?) WHERE id = ?'),
     deleteMember: sql('DELETE FROM members WHERE id = ?'),
@@ -225,6 +256,9 @@ function createRepository(db) {
                      WHERE id = ?`),
     deleteItem: sql('DELETE FROM items WHERE id = ?'),
     clearResponsible: sql('UPDATE items SET responsible_id = NULL WHERE responsible_id = ?'),
+    clearAsksTo: sql('UPDATE items SET ask_to = NULL, ask_by = NULL, ask_at = NULL, ask_note = NULL, ask_date = NULL WHERE ask_to = ? OR ask_by = ?'),
+    setAsk: sql('UPDATE items SET ask_to = ?, ask_by = ?, ask_at = ?, ask_note = ?, ask_date = ?, updated_at = ? WHERE id = ?'),
+    setPickupStatus: sql('UPDATE items SET pickup_status = ?, pickup_status_at = ?, pickup_status_date = ?, pickup_status_by = ?, updated_at = ? WHERE id = ?'),
 
     upsertPush: sql(`INSERT INTO push_subscriptions (endpoint, member_id, p256dh, auth, user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?)
                      ON CONFLICT(endpoint) DO UPDATE SET member_id = excluded.member_id, p256dh = excluded.p256dh, auth = excluded.auth`),
@@ -308,6 +342,9 @@ function createRepository(db) {
     setFeedToken(id, token) {
       q.setFeedToken.run(token, id);
     },
+    setPhone(id, phone) {
+      q.setPhone.run(phone ?? null, id);
+    },
     memberByFeedToken(token) {
       const r = q.memberByFeedToken.get(token);
       return r ? memberFromRow(r) : null;
@@ -320,6 +357,7 @@ function createRepository(db) {
       if (!member) return;
       repo.transaction(() => {
         q.clearResponsible.run(id);
+        q.clearAsksTo.run(id, id);
         for (const row of q.itemsMentioning.all(member.householdId, `%${id}%`, id, id)) {
           const forIds = safeJson(row.for_ids, []).filter((x) => x !== id);
           q.rewriteItemPeople.run(JSON.stringify(forIds), row.done_by === id ? null : row.done_by, row.created_by === id ? null : row.created_by, row.id);
@@ -375,6 +413,15 @@ function createRepository(db) {
     },
     removeItem(id) {
       q.deleteItem.run(id);
+    },
+    /** A "can you take this?" request. Pass null for `to` to clear it. */
+    setAsk(id, { to = null, by = null, note = null, date = null } = {}) {
+      q.setAsk.run(to, to ? by : null, to ? nowIso() : null, to ? note : null, to ? date : null, nowIso(), id);
+      return repo.getItem(id);
+    },
+    setPickupStatus(id, { status = null, date = null, by = null } = {}) {
+      q.setPickupStatus.run(status, status ? nowIso() : null, status ? date : null, status ? by : null, nowIso(), id);
+      return repo.getItem(id);
     },
 
     // Push subscriptions and the "already sent" log

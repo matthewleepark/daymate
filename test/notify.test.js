@@ -82,3 +82,23 @@ test('the calendar feed is valid iCalendar with repeats, skipped days and folded
   assert.ok(ics.includes('DTSTART;VALUE=DATE:20261112'), 'items without a time are all-day');
   assert.ok(ics.includes('UID:i1@daymate'));
 });
+
+test('Sunday 19:00: the parents get the week ahead, with what needs someone', () => {
+  const sunday = '2026-11-15';
+  const items = [
+    item({ id: 'w1', date: '2026-11-16', responsibleId: null, remind: 'none' }), // Monday pickup, nobody
+    item({ id: 'w2', kind: 'event', title: 'Party', date: '2026-11-19', time: '14:00', remind: 'none', responsibleId: null }),
+    item({ id: 'w3', kind: 'event', title: 'Swim', date: '2026-11-19', time: '17:00', remind: 'none', responsibleId: 'p' }),
+  ];
+  const due = dueNotifications({ household, members, items, today: sunday, nowTime: '19:02' });
+  const week = due.filter((d) => d.key.startsWith('week|'));
+  assert.deepEqual(week.map((d) => d.memberId), ['p'], 'only the parents');
+  assert.equal(week[0].payload.title, 'The week ahead');
+  assert.match(week[0].payload.body, /3 things planned\. 1 needs someone to take care of it\. Busiest day: Thursday\./);
+  assert.equal(week[0].payload.url, '#/week');
+  // Not on other days, and not at other times.
+  assert.equal(dueNotifications({ household, members, items, today: '2026-11-16', nowTime: '19:02' }).filter((d) => d.key.startsWith('week|')).length, 0);
+  assert.equal(dueNotifications({ household, members, items, today: sunday, nowTime: '18:30' }).filter((d) => d.key.startsWith('week|')).length, 0);
+  const es = notificationText('es', 'week', { summary: { total: 2, unowned: 0, clashes: 0, busiest: { date: '2026-11-19', count: 2 } }, members, today: sunday });
+  assert.match(es.body, /2 cosas planeadas\. Todo tiene a alguien\. Día más ocupado: jueves\./);
+});
