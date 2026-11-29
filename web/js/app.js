@@ -33,8 +33,10 @@ import * as reminders from './screens/reminders.js';
 import * as offline from './screens/offline.js';
 import * as week from './screens/week.js';
 import * as display from './screens/display.js';
+import * as connect from './screens/connect.js';
+import { openSuggestionsSheet, addSuggestion, skipSuggestion } from './ui/suggestions.js';
 
-const SCREENS = { welcome, setup, invite, join, today: todayScreen, add, family, person, reminders, offline, week, display };
+const SCREENS = { welcome, setup, invite, join, today: todayScreen, add, family, person, reminders, offline, week, display, connect };
 
 const ROUTES = [
   { re: /^\/welcome$/, name: 'welcome', shell: 'bare', open: true, guestOnly: true },
@@ -48,6 +50,7 @@ const ROUTES = [
   { re: /^\/reminders$/, name: 'reminders', shell: 'app', tab: 'reminders' },
   { re: /^\/week$/, name: 'week', shell: 'app', tab: 'family' },
   { re: /^\/display$/, name: 'display', shell: 'display' },
+  { re: /^\/connect$/, name: 'connect', shell: 'app', tab: 'today' },
 ];
 const OFFLINE_ROUTE = { name: 'offline', shell: 'bare', open: true };
 
@@ -222,6 +225,7 @@ export function errorText(err) {
     case 'bad_phone': return t('phone.bad');
     case 'already_theirs': return t('ask.alreadyTheirs');
     case 'already_done': return t('ask.alreadyDone');
+    case 'needs_server': return t('conn.needsServer');
     default: return t('error.generic');
   }
 }
@@ -248,6 +252,10 @@ export async function attempt(fn) {
 const globalActions = {
   'open-item': (el) => openItemSheet(el.dataset.id, el.dataset.date || null),
   'toggle-done': (el) => toggleDone(el.dataset.id, el, el.dataset.date || null),
+  'sg-review': () => openSuggestionsSheet(),
+  'sg-open': (el) => openSuggestionsSheet(el.dataset.id),
+  'sg-add': (el) => addSuggestion(el.dataset.id),
+  'sg-skip': (el) => skipSuggestion(el.dataset.id),
   'ask-yes': (el) => answerAsk(el.dataset.id, true),
   'ask-no': (el) => answerAsk(el.dataset.id, false),
   'claim-row': (el) => claimItem(el.dataset.id, { date: el.dataset.date || null }),

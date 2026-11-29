@@ -74,6 +74,14 @@ html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
 }
+/* Korean: Hangul fonts (loaded on demand) and no breaking inside words. */
+html[lang="ko"] {
+  --font-display: "Noto Serif KR", "Apple SD Gothic Neo", "Malgun Gothic", serif;
+  --font-body: "Atkinson Hyperlegible", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+html[lang="ko"] .display, html[lang="ko"] .section-title { letter-spacing: -0.02em; }
 html[data-text="large"] { font-size: 125%; }
 html[data-text="larger"] { font-size: 137.5%; }
 
@@ -1924,6 +1932,122 @@ body, .card, .tl-card, .todo-slide, .tabbar, .sheet { transition: background-col
 @media (prefers-reduced-motion: reduce) {
   .ask-from .avatar, .step-btn.is-next .step-dot { animation: none; }
 }
+
+/* =========================================================================
+   Connections: "Bring in what you already use", permissions, suggestions
+   ========================================================================= */
+
+.tone-rose { background: var(--clay-soft); }
+
+/* "Found N new things" card on Today */
+.found {
+  position: relative;
+  margin-block-start: 1.4rem;
+  padding: 1rem 0.9rem 0.8rem;
+  border-radius: var(--r-xl);
+  background: linear-gradient(var(--paper), var(--paper)) padding-box,
+              linear-gradient(135deg, var(--sage), var(--k-appointment), var(--sand)) border-box;
+  border: 2.5px solid transparent;
+  box-shadow: var(--shadow);
+  animation: ask-in 0.45s cubic-bezier(0.2, 1.2, 0.4, 1);
+}
+.ga-checkin > .found + .checkin { margin-block-start: 0.9rem; }
+.found-head { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; padding-inline: 0.2rem; }
+.found-head h2 { display: flex; align-items: center; gap: 0.55rem; font-size: 1.08rem; }
+.found-spark { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 999px; background: var(--sage-soft); color: var(--sage-deep); }
+.found-sub { margin: 0.2rem 0.2rem 0.6rem; color: var(--ink-2); font-size: 0.9rem; }
+.sg-list { list-style: none; margin: 0 0 0.6rem; padding: 0; display: grid; gap: 0.5rem; }
+.sg-row { display: flex; align-items: center; gap: 0.4rem; padding: 0.3rem 0.35rem 0.3rem 0.3rem; border-radius: var(--r-lg); background: var(--cream); }
+.sheet .sg-row { background: var(--paper); box-shadow: var(--shadow-sm); }
+.sg-main { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 0.7rem; padding: 0.5rem; border: 0; background: none; text-align: start; border-radius: var(--r); }
+.sg-source { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--ink-3); font-size: 0.8rem; font-weight: 700; }
+.sg-actions { display: flex; gap: 0.3rem; flex: none; }
+.sg-btn { display: grid; place-items: center; width: 2.9rem; height: 2.9rem; border-radius: 999px; border: 0; transition: transform 0.12s, background-color 0.15s; }
+.sg-btn:active { transform: scale(0.92); }
+.sg-add { background: var(--sage-deep); color: var(--on-accent); }
+.sg-skip { background: transparent; color: var(--ink-2); }
+.sg-skip:hover { background: var(--cream-2); }
+
+.connect-link {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-block-start: 1rem;
+  padding: 0.7rem 0.9rem;
+  border-radius: var(--r-lg);
+  background: var(--hover-veil);
+  color: var(--ink);
+  font-weight: 700;
+  text-decoration: none;
+}
+.connect-link span { flex: 1; }
+.connect-link-card { margin-block: 1.2rem 0; background: var(--paper); box-shadow: var(--shadow-sm); }
+.connect-link-card span { display: grid; gap: 0.1rem; }
+.connect-link-card small { font-weight: 400; color: var(--ink-2); font-size: 0.9rem; }
+.connect-nudge .nudge-icon { background: var(--k-appointment); color: var(--ink); }
+
+/* The Connect screen */
+.phone-guess { display: flex; align-items: flex-start; gap: 0.85rem; margin-block: 1.3rem 1rem; padding: 0.95rem 1rem; border-radius: var(--r-xl); background: var(--sage-soft); }
+.phone-guess .tile-icon { flex: none; width: 2.8rem; height: 2.8rem; background: var(--paper); }
+.phone-guess p { display: grid; gap: 0.2rem; }
+.phone-guess span { color: var(--ink-2); font-size: 0.92rem; }
+.sources { display: grid; gap: 0.65rem; }
+@media (min-width: 48rem) { .sources { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.source {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  width: 100%;
+  min-height: 5rem;
+  padding: 0.85rem 1rem;
+  border: 2px solid transparent;
+  border-radius: var(--r-xl);
+  background: var(--paper);
+  box-shadow: var(--shadow-sm);
+  text-align: start;
+  transition: box-shadow 0.15s, transform 0.1s, border-color 0.15s;
+}
+.source:hover { box-shadow: var(--shadow); }
+.source:active { transform: scale(0.99); }
+.source .tile-icon { flex: none; width: 3rem; height: 3rem; }
+.source-text { flex: 1; min-width: 0; display: grid; gap: 0.15rem; }
+.source-text strong { font-size: 1.05rem; }
+.source-text small { color: var(--ink-2); font-size: 0.88rem; }
+.source-text .tag { justify-self: start; margin-block-end: 0.15rem; }
+.source.is-suggested { border-color: var(--sage); }
+.source.is-on .source-text small { color: var(--sage-deep); font-weight: 700; }
+.source-check { display: grid; place-items: center; flex: none; width: 2rem; height: 2rem; border-radius: 999px; background: var(--sage-deep); color: var(--on-accent); }
+.source .go { flex: none; color: var(--ink-3); }
+.source-later { margin-block-start: 0.65rem; background: transparent; box-shadow: none; border: 2px dashed var(--line-2); cursor: default; }
+.source-later:hover { box-shadow: none; }
+.conn-banner { display: flex; align-items: center; gap: 0.6rem; margin-block: 1rem 0; padding: 0.75rem 0.9rem; border-radius: var(--r-lg); background: var(--sage-soft); font-weight: 700; }
+.conn-banner .icon { color: var(--sage-deep); }
+.conn-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.55rem; }
+.conn-row { display: flex; align-items: center; gap: 0.8rem; padding: 0.7rem 0.6rem 0.7rem 0.8rem; border-radius: var(--r-lg); background: var(--paper); box-shadow: var(--shadow-sm); }
+.conn-row .tile-icon { flex: none; width: 2.6rem; height: 2.6rem; }
+.conn-text { flex: 1; min-width: 0; display: grid; gap: 0.1rem; }
+.conn-text small { color: var(--ink-2); font-size: 0.86rem; overflow-wrap: anywhere; }
+.conn-error { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--clay-ink); font-weight: 700; }
+.conn-actions { display: flex; flex: none; }
+.privacy-line { display: flex; align-items: flex-start; gap: 0.5rem; margin-block-start: 1.6rem; color: var(--ink-2); font-size: 0.9rem; }
+.privacy-line .icon { color: var(--sage-deep); flex: none; margin-block-start: 0.1rem; }
+
+/* The permission sheet */
+.perm-head { position: relative; display: inline-flex; margin-block: 0.2rem 0.3rem; }
+.perm-head .tile-icon { width: 3.6rem; height: 3.6rem; }
+.perm-lock { position: absolute; inset-inline-end: -0.5rem; inset-block-end: -0.3rem; display: grid; place-items: center; width: 1.9rem; height: 1.9rem; border-radius: 999px; background: var(--sage-deep); color: var(--on-accent); box-shadow: 0 0 0 3px var(--cream); }
+.perm-lists { display: grid; gap: 1rem; margin-block: 0.8rem 0.9rem; }
+@media (min-width: 40rem) { .perm-lists { grid-template-columns: 1fr 1fr; } }
+.perm-lists h3 { font-size: 0.95rem; color: var(--ink-2); margin-block-end: 0.5rem; }
+.perm-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.55rem; }
+.perm-list li { display: flex; align-items: flex-start; gap: 0.55rem; line-height: 1.35; }
+.perm-list .icon { flex: none; margin-block-start: 0.12rem; }
+.perm-list.is-will .icon { color: var(--sage-deep); }
+.perm-list.is-wont .icon { color: var(--clay-ink); }
+.steps-list { margin: 0.6rem 0 0.4rem; padding-inline-start: 0; list-style: none; counter-reset: step; display: grid; gap: 0.6rem; }
+.steps-list li { counter-increment: step; display: grid; grid-template-columns: 2rem 1fr; gap: 0.6rem; align-items: start; line-height: 1.4; }
+.steps-list li::before { content: counter(step); display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 999px; background: var(--sage-soft); color: var(--sage-deep); font-weight: 700; }
+.dots.small span { width: 0.45rem; height: 0.45rem; background: currentColor; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }

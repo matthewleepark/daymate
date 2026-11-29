@@ -3,7 +3,7 @@
 // version when online; the saved copy is only used when offline.
 // Family data (/api/) is never cached here.
 
-const CACHE = 'daymate-v3';
+const CACHE = 'daymate-v4';
 const SHELL = [
   './',
   './index.html',
@@ -13,16 +13,20 @@ const SHELL = [
   './js/app.js',
   './js/core/attention.js',
   './js/core/checkin.js',
+  './js/core/ics-import.js',
+  './js/core/understand-ko.js',
   './js/core/dates.js',
   './js/core/family.js',
   './js/core/sample.js',
   './js/core/understand.js',
   './js/i18n.js',
+  './js/i18n-ko.js',
   './js/main.js',
   './js/push.js',
   './js/repo/local.js',
   './js/repo/remote.js',
   './js/screens/add.js',
+  './js/screens/connect.js',
   './js/screens/display.js',
   './js/screens/family.js',
   './js/screens/invite.js',
@@ -44,6 +48,7 @@ const SHELL = [
   './js/ui/people.js',
   './js/ui/pull.js',
   './js/ui/quick.js',
+  './js/ui/suggestions.js',
   './js/ui/swipe.js',
   './js/ui/theme.js',
   './js/ui/you.js',

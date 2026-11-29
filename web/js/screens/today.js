@@ -11,6 +11,7 @@ import { buildCheckIn } from '../core/checkin.js';
 import { compareItems, nowHHMM, timeToMinutes, expandItems, addDays, itemMinutes, occurrence } from '../core/dates.js';
 import { findAttention } from '../core/attention.js';
 import { attentionRow } from '../ui/attention.js';
+import { suggestionsCard, openSuggestionsSheet } from '../ui/suggestions.js';
 import { telHref } from '../core/family.js';
 import { pushState, enablePush, isSubscribed } from '../push.js';
 import { toast } from '../ui/overlay.js';
@@ -27,6 +28,7 @@ const COLLAPSED = 5;
 let showAll = false;
 let speaking = false;
 let openOnMount = null; // a notification asked to show one item
+let showFound = false; // a notification said "Daymate found new things"
 
 function stopSpeaking() {
   if ('speechSynthesis' in window) window.speechSynthesis.cancel();
@@ -37,6 +39,21 @@ export function enter(_params, query = {}) {
   showAll = false;
   stopSpeaking();
   openOnMount = query.item ? { id: query.item, date: query.date || null } : null;
+  showFound = Boolean(query.suggestions);
+}
+
+/** A one-time offer to bring in calendars (until someone connects one or says not now). */
+function connectCard() {
+  if (store.connections.length || store.prefs.connectPromptDismissed || store.me.access === 'own') return '';
+  return `<section class="nudge connect-nudge" aria-labelledby="cn-title">
+    <div class="nudge-icon">${icon('calendar')}</div>
+    <div><h2 id="cn-title">${esc(t('conn.nudgeTitle'))}</h2><p>${esc(t('conn.nudgeText'))}</p>
+      <div class="nudge-actions">
+        <a class="btn btn-primary btn-sm" href="#/connect">${esc(t('conn.nudgeGo'))}</a>
+        <button class="btn btn-ghost btn-sm" type="button" data-action="connect-later">${esc(t('today.pushLater'))}</button>
+      </div>
+    </div>
+  </section>`;
 }
 export function leave() {
   stopSpeaking();
@@ -203,10 +220,12 @@ export function render() {
 
   if (store.items.length === 0) {
     return `<div class="page">${header}
+      ${suggestionsCard()}
       <section class="welcome-card">
         <h2>${esc(t('today.firstTitle'))}</h2>
         <p>${esc(t('today.firstText'))}</p>
         ${addTiles()}
+        <a class="connect-link" href="#/connect">${icon('calendar', { size: 20 })}<span>${esc(t('conn.firstLink'))}</span>${icon('chevron-right', { size: 18, cls: 'flip-rtl' })}</a>
       </section>
     </div>`;
   }
@@ -235,7 +254,7 @@ export function render() {
       ${header}
       ${action ? `<div class="today-action">${action}</div>` : ''}
       <div class="today-grid">
-        <div class="ga-checkin">${checkInCard()}${attentionCard(td)}${pushCard()}</div>
+        <div class="ga-checkin">${suggestionsCard()}${checkInCard()}${attentionCard(td)}${connectCard()}${pushCard()}</div>
 
         <section class="section ga-schedule" aria-labelledby="sched-title">
           <div class="section-head">
@@ -272,6 +291,11 @@ export function mount() {
     history.replaceState(null, '', '#/today');
     if (store.item(id)) openItemSheet(id, date);
   }
+  if (showFound) {
+    showFound = false;
+    history.replaceState(null, '', '#/today');
+    if (store.suggestions.length) openSuggestionsSheet();
+  }
   if (pushSubscribed === null && pushState() === 'ok') {
     isSubscribed().then((on) => {
       pushSubscribed = on;
@@ -289,6 +313,10 @@ export const actions = {
     } else if (ok === false) {
       toast(t('push.failed'));
     }
+    refresh();
+  },
+  'connect-later': () => {
+    store.setPrefs({ connectPromptDismissed: true });
     refresh();
   },
   'push-later': () => {

@@ -52,6 +52,14 @@ function speechSupported() {
 function examples() {
   const kid = store.members.find((m) => m.role === 'child');
   const grand = store.members.find((m) => m.role === 'grandparent');
+  if (lang() === 'ko') {
+    return [
+      '축구 연습은 화요일 오후 4시 반',
+      `${kid ? kid.name : '지민'}이 다음 주 금요일 오후 3시에 치과 예약`,
+      grand ? `${grand.name}가 방과 후에 아이들 데리러 가요` : '목요일 퇴근 후에 약 찾아오기',
+      '내일 준비물 챙기기',
+    ];
+  }
   if (lang() === 'es' && store.ai) {
     return [
       'El entrenamiento de fútbol es el martes a las 4:30',

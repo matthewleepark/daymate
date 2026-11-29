@@ -91,6 +91,40 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 );
 CREATE INDEX IF NOT EXISTS push_by_member ON push_subscriptions(member_id);
 
+-- Calendars and inboxes a person connected (a calendar link, a file, Google).
+CREATE TABLE IF NOT EXISTS connections (
+  id            TEXT PRIMARY KEY,
+  household_id  TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  member_id     TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  kind          TEXT NOT NULL,           -- 'ics' | 'file' | 'google-calendar' | 'gmail'
+  provider      TEXT NOT NULL,           -- 'google' | 'apple' | 'outlook' | 'school' | 'other'
+  label         TEXT NOT NULL,
+  account       TEXT,                    -- e-mail address shown to the person, if any
+  secret        TEXT,                    -- encrypted link or refresh token (never sent to the app)
+  status        TEXT NOT NULL DEFAULT 'ok',
+  last_error    TEXT,
+  last_sync_at  TEXT,
+  event_count   INTEGER NOT NULL DEFAULT 0,
+  created_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS connections_by_member ON connections(member_id);
+
+-- Things Daymate found in a connection, waiting for the person to say yes or no.
+CREATE TABLE IF NOT EXISTS suggestions (
+  id             TEXT PRIMARY KEY,
+  household_id   TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  member_id      TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  connection_id  TEXT,
+  source_key     TEXT NOT NULL,
+  proposal       TEXT NOT NULL,
+  status         TEXT NOT NULL DEFAULT 'new',   -- 'new' | 'added' | 'dismissed'
+  item_id        TEXT,
+  created_at     TEXT NOT NULL,
+  decided_at     TEXT,
+  UNIQUE (member_id, source_key)
+);
+CREATE INDEX IF NOT EXISTS suggestions_by_member ON suggestions(member_id, status);
+
 CREATE TABLE IF NOT EXISTS sent_notifications (
   key           TEXT PRIMARY KEY,
   sent_at       TEXT NOT NULL
@@ -201,6 +235,37 @@ function itemFromRow(r) {
   };
 }
 
+function connectionFromRow(r) {
+  return {
+    id: r.id,
+    householdId: r.household_id,
+    memberId: r.member_id,
+    kind: r.kind,
+    provider: r.provider,
+    label: r.label,
+    account: r.account,
+    secret: r.secret,
+    status: r.status,
+    lastError: r.last_error,
+    lastSyncAt: r.last_sync_at,
+    eventCount: r.event_count,
+    createdAt: r.created_at,
+  };
+}
+
+function suggestionFromRow(r) {
+  let proposal = {};
+  try {
+    proposal = JSON.parse(r.proposal);
+  } catch {
+    proposal = {};
+  }
+  return {
+    id: r.id, householdId: r.household_id, memberId: r.member_id, connectionId: r.connection_id,
+    sourceKey: r.source_key, proposal, status: r.status, itemId: r.item_id, createdAt: r.created_at,
+  };
+}
+
 export function openDatabase(file = ':memory:') {
   if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
@@ -265,6 +330,21 @@ function createRepository(db) {
     deletePush: sql('DELETE FROM push_subscriptions WHERE endpoint = ?'),
     pushForMember: sql('SELECT * FROM push_subscriptions WHERE member_id = ?'),
     pushCountForMember: sql('SELECT COUNT(*) AS n FROM push_subscriptions WHERE member_id = ?'),
+    insertConnection: sql(`INSERT INTO connections (id, household_id, member_id, kind, provider, label, account, secret, status, created_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ok', ?)`),
+    getConnection: sql('SELECT * FROM connections WHERE id = ?'),
+    listConnectionsForMember: sql('SELECT * FROM connections WHERE member_id = ? ORDER BY created_at'),
+    listSyncableConnections: sql("SELECT * FROM connections WHERE kind != 'file' ORDER BY last_sync_at"),
+    updateConnectionSync: sql('UPDATE connections SET status = ?, last_error = ?, last_sync_at = ?, event_count = ? WHERE id = ?'),
+    updateConnectionSecret: sql('UPDATE connections SET secret = ? WHERE id = ?'),
+    deleteConnection: sql('DELETE FROM connections WHERE id = ?'),
+    insertSuggestion: sql(`INSERT OR IGNORE INTO suggestions (id, household_id, member_id, connection_id, source_key, proposal, status, created_at)
+                           VALUES (?, ?, ?, ?, ?, ?, 'new', ?)`),
+    getSuggestion: sql('SELECT * FROM suggestions WHERE id = ?'),
+    listSuggestions: sql("SELECT * FROM suggestions WHERE member_id = ? AND status = 'new' ORDER BY created_at, rowid"),
+    decideSuggestion: sql('UPDATE suggestions SET status = ?, item_id = ?, decided_at = ? WHERE id = ?'),
+    dropNewSuggestionsFor: sql("DELETE FROM suggestions WHERE connection_id = ? AND status = 'new'"),
+    pruneOldSuggestions: sql("DELETE FROM suggestions WHERE status = 'new' AND json_extract(proposal, '$.date') < ? AND json_extract(proposal, '$.repeat') = 'none'"),
     wasSent: sql('SELECT 1 FROM sent_notifications WHERE key = ?'),
     markSent: sql('INSERT OR IGNORE INTO sent_notifications (key, sent_at) VALUES (?, ?)'),
     pruneSent: sql('DELETE FROM sent_notifications WHERE sent_at < ?'),
@@ -445,6 +525,54 @@ function createRepository(db) {
     },
     pruneSent(olderThanIso) {
       q.pruneSent.run(olderThanIso);
+    },
+
+    // Connections (calendars and inboxes)
+    addConnection(c) {
+      q.insertConnection.run(c.id, c.householdId, c.memberId, c.kind, c.provider, c.label, c.account ?? null, c.secret ?? null, nowIso());
+      return repo.getConnection(c.id);
+    },
+    getConnection(id) {
+      const r = q.getConnection.get(id);
+      return r ? connectionFromRow(r) : null;
+    },
+    listConnections(memberId) {
+      return q.listConnectionsForMember.all(memberId).map(connectionFromRow);
+    },
+    listSyncableConnections() {
+      return q.listSyncableConnections.all().map(connectionFromRow);
+    },
+    markConnectionSynced(id, { status = 'ok', error = null, count = 0 } = {}) {
+      q.updateConnectionSync.run(status, error, nowIso(), count, id);
+    },
+    setConnectionSecret(id, secret) {
+      q.updateConnectionSecret.run(secret, id);
+    },
+    removeConnection(id) {
+      repo.transaction(() => {
+        q.dropNewSuggestionsFor.run(id);
+        q.deleteConnection.run(id);
+      });
+    },
+
+    // Suggestions
+    /** Returns true when it is new (the same source_key is never suggested twice). */
+    addSuggestion(sg) {
+      const res = q.insertSuggestion.run(sg.id, sg.householdId, sg.memberId, sg.connectionId ?? null, sg.sourceKey, JSON.stringify(sg.proposal), nowIso());
+      return res.changes > 0;
+    },
+    getSuggestion(id) {
+      const r = q.getSuggestion.get(id);
+      return r ? suggestionFromRow(r) : null;
+    },
+    listSuggestions(memberId) {
+      return q.listSuggestions.all(memberId).map(suggestionFromRow);
+    },
+    decideSuggestion(id, status, itemId = null) {
+      q.decideSuggestion.run(status, itemId, nowIso(), id);
+    },
+    pruneOldSuggestions(today) {
+      q.pruneOldSuggestions.run(today);
     },
 
     close() {

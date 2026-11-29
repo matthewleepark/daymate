@@ -12,6 +12,7 @@
 // infer (like AM vs PM) are flagged as "guessed" so the person checks them.
 
 import { addDays, weekdayOf, toISODate, isValidISODate, pad } from './dates.js';
+import { understandKorean, isKorean } from './understand-ko.js';
 import { KINDS, SCHEDULED_KINDS, sanitizeItem } from './family.js';
 
 const WEEKDAYS = {
@@ -215,6 +216,8 @@ export function understandText(input, ctx = {}) {
   const meId = ctx.meId || null;
   const monthFirst = !ctx.locale || /^en(?:-(?:US|CA|PH))?$/i.test(ctx.locale);
   const original = String(input ?? '').trim();
+  // Korean has its own reader (particles, 오전/오후, 요일...).
+  if (isKorean(original)) return understandKorean(original, { ...ctx, today, members, meId });
 
   let s = original
     .replace(/[\u2018\u2019]/g, "'")

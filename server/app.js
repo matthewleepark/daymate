@@ -25,6 +25,8 @@ import { ROLES, ACCESS, COLORS, PICKUP_STATUS, defaultAccess, isManagerFor, next
 import { isValidISODate, isValidTime, todayISO, occursOn, occurrence } from '../web/js/core/dates.js';
 import { localNow } from './notify.js';
 import { notificationText } from './notify-text.js';
+import { connectionView, suggestionView, PROVIDERS } from './connections.js';
+import { FetchError } from './safe-fetch.js';
 import { buildSampleFamily } from '../web/js/core/sample.js';
 
 export class HttpError extends Error {
@@ -99,7 +101,7 @@ function cleanText(value, max) {
 
 const AI_DAILY_LIMIT = 150; // AI readings per household per day (cost cap)
 
-const LANGUAGES = ['en', 'es'];
+const LANGUAGES = ['en', 'es', 'ko'];
 
 function cleanTimeZone(value) {
   if (typeof value !== 'string' || value.length > 60) return null;
@@ -111,8 +113,17 @@ function cleanTimeZone(value) {
   }
 }
 
+const NO_CONNECTIONS = {
+  googleOn: false,
+  async addIcs() { throw new FetchError('connections_off'); },
+  importFile() { throw new FetchError('connections_off'); },
+  async sync() { return { added: 0 }; },
+  googleStart() { throw new FetchError('google_off'); },
+  async googleFinish() { throw new FetchError('google_off'); },
+};
+
 export function createApp({
-  repo, assistant, pusher = { enabled: false, publicKey: null }, webRoot,
+  repo, assistant, pusher = { enabled: false, publicKey: null }, webRoot, connections = NO_CONNECTIONS,
   secureCookies = false, trustProxy = false, publicOrigin = null, log = console,
 }) {
   const root = resolve(webRoot);
@@ -167,7 +178,13 @@ export function createApp({
 
   function snapshot(viewer) {
     const household = repo.getHousehold(viewer.householdId);
-    return snapshotFor(viewer, household, repo.listMembers(household.id), repo.listItems(household.id));
+    return {
+      ...snapshotFor(viewer, household, repo.listMembers(household.id), repo.listItems(household.id)),
+      // My connected calendars and what they found (only ever mine).
+      connections: repo.listConnections(viewer.id).map(connectionView),
+      suggestions: repo.listSuggestions(viewer.id).map(suggestionView),
+      googleSignIn: connections.googleOn,
+    };
   }
 
   function familyMember(viewer, id) {
@@ -600,6 +617,119 @@ export function createApp({
     send(res, 200, { snapshot: snapshot(repo.getMember(viewer.id)) });
   }
 
+  // ---------- connected calendars and inboxes ----------
+
+  function ownConnection(viewer, id) {
+    const conn = repo.getConnection(id);
+    if (!conn || conn.memberId !== viewer.id) throw new HttpError(404, 'not_found');
+    return conn;
+  }
+
+  const listConnections = ({ res, viewer }) => send(res, 200, { snapshot: snapshot(viewer) });
+
+  async function addIcsConnection({ res, body, viewer }) {
+    const result = await connections.addIcs(viewer, {
+      url: body.url, label: cleanText(body.label, 60), provider: PROVIDERS.includes(body.provider) ? body.provider : 'other',
+    });
+    send(res, 201, { snapshot: snapshot(viewer), connectionId: result.connection.id, added: result.added, count: result.count ?? 0 });
+  }
+
+  function importCalendarFile({ res, body, viewer }) {
+    const result = connections.importFile(viewer, { text: String(body.text || ''), label: cleanText(body.label, 60), filename: cleanText(body.filename, 60) });
+    send(res, 201, { snapshot: snapshot(viewer), connectionId: result.connection.id, added: result.added, count: result.count });
+  }
+
+  async function syncConnection({ res, viewer, params }) {
+    const conn = ownConnection(viewer, params.id);
+    const result = await connections.sync(conn, { notify: false });
+    send(res, 200, { snapshot: snapshot(viewer), added: result.added, error: result.error || null });
+  }
+
+  function removeConnection({ res, viewer, params }) {
+    ownConnection(viewer, params.id);
+    repo.removeConnection(params.id);
+    send(res, 200, { snapshot: snapshot(viewer) });
+  }
+
+  function redirect(res, location) {
+    res.writeHead(302, { Location: location, 'Cache-Control': 'no-store' });
+    res.end();
+  }
+
+  function callbackUrl(req) {
+    const origin = publicOrigin || `${isSecureRequest(req, trustProxy) ? 'https' : 'http'}://${req.headers.host}`;
+    return `${origin.replace(/\/$/, '')}/api/connect/google/callback`;
+  }
+
+  /** "Connect Google": a normal link the person taps; the browser goes to Google's own permission screen. */
+  function googleStart({ req, res, viewer, url }) {
+    try {
+      redirect(res, connections.googleStart(viewer, url.searchParams.get('kind'), callbackUrl(req)));
+    } catch (err) {
+      redirect(res, `/#/connect?error=${encodeURIComponent(err.code || 'google_failed')}`);
+    }
+  }
+
+  async function googleCallback({ res, url }) {
+    if (url.searchParams.get('error')) return redirect(res, '/#/connect?error=google_denied');
+    try {
+      const result = await connections.googleFinish({ code: url.searchParams.get('code'), state: url.searchParams.get('state') });
+      redirect(res, `/#/connect?connected=${encodeURIComponent(result.kind)}&found=${result.added || 0}`);
+    } catch (err) {
+      redirect(res, `/#/connect?error=${encodeURIComponent(err.code || 'google_failed')}`);
+    }
+  }
+
+  function ownSuggestion(viewer, id) {
+    const sg = repo.getSuggestion(id);
+    if (!sg || sg.memberId !== viewer.id || sg.status !== 'new') throw new HttpError(404, 'not_found');
+    return sg;
+  }
+
+  /** Add a suggestion to the family plan, optionally with the person's changes. */
+  function addFromSuggestion(viewer, sg, overrides = {}) {
+    const memberIds = repo.listMembers(viewer.householdId).map((m) => m.id);
+    const item = sanitizeItem({ ...sg.proposal, ...(overrides && typeof overrides === 'object' ? overrides : {}) }, memberIds);
+    const problems = itemProblems(item);
+    if (problems.length) throw new HttpError(400, 'invalid_item', problems.join(','));
+    const writeProblem = itemWriteProblem(viewer, item);
+    if (writeProblem) throw new HttpError(403, writeProblem);
+    const id = randomUUID();
+    repo.addItem({ ...item, id, householdId: viewer.householdId, createdBy: viewer.id, source: sg.proposal.source === 'email' ? 'email' : 'calendar' });
+    repo.decideSuggestion(sg.id, 'added', id);
+    return id;
+  }
+
+  function acceptSuggestion({ res, body, viewer, params }) {
+    const sg = ownSuggestion(viewer, params.id);
+    const itemId = addFromSuggestion(viewer, sg, body.overrides);
+    send(res, 200, { snapshot: snapshot(viewer), itemId });
+  }
+
+  function acceptAllSuggestions({ res, body, viewer }) {
+    const ids = Array.isArray(body.ids) ? body.ids.slice(0, 200) : repo.listSuggestions(viewer.id).map((x) => x.id);
+    let added = 0;
+    repo.transaction(() => {
+      for (const id of ids) {
+        const sg = repo.getSuggestion(String(id));
+        if (!sg || sg.memberId !== viewer.id || sg.status !== 'new') continue;
+        try {
+          addFromSuggestion(viewer, sg);
+          added++;
+        } catch {
+          // one that can't be added (no title, not allowed) stays for the person to fix
+        }
+      }
+    });
+    send(res, 200, { snapshot: snapshot(viewer), added });
+  }
+
+  function dismissSuggestion({ res, viewer, params }) {
+    const sg = ownSuggestion(viewer, params.id);
+    repo.decideSuggestion(sg.id, 'dismissed');
+    send(res, 200, { snapshot: snapshot(viewer) });
+  }
+
   function removeItem({ res, viewer, params, url }) {
     const existing = visibleItem(viewer, params.id);
     if (!canEditItem(viewer, existing)) throw new HttpError(403, 'not_allowed');
@@ -639,10 +769,14 @@ export function createApp({
   async function pushTest({ res, viewer }) {
     if (!pusher.enabled) throw new HttpError(503, 'push_off');
     const household = repo.getHousehold(viewer.householdId);
-    const es = household.language === 'es';
+    const words = {
+      en: ['Reminders are on', 'Daymate will remind you here.'],
+      es: ['Los recordatorios están activados', 'Daymate te avisará aquí.'],
+      ko: ['알림이 켜졌어요', 'Daymate가 여기로 알려 드릴게요.'],
+    }[household.language] || ['Reminders are on', 'Daymate will remind you here.'];
     const delivered = await pusher.sendToMember(viewer.id, {
-      title: es ? 'Los recordatorios están activados' : 'Reminders are on',
-      body: es ? 'Daymate te avisará aquí.' : 'Daymate will remind you here.',
+      title: words[0],
+      body: words[1],
       url: '#/today',
       tag: 'test',
     });
@@ -731,6 +865,16 @@ export function createApp({
     ['POST', '/api/push/unsubscribe', pushUnsubscribe],
     ['POST', '/api/push/test', pushTest],
     ['POST', '/api/me/feed', myFeed],
+    ['GET', '/api/connections', listConnections],
+    ['POST', '/api/connections/ics', addIcsConnection],
+    ['POST', '/api/connections/file', importCalendarFile, { limit: 3_500_000 }],
+    ['POST', '/api/connections/:id/sync', syncConnection],
+    ['DELETE', '/api/connections/:id', removeConnection],
+    ['GET', '/api/connect/google/start', googleStart],
+    ['GET', '/api/connect/google/callback', googleCallback, { open: true }],
+    ['POST', '/api/suggestions/accept-all', acceptAllSuggestions],
+    ['POST', '/api/suggestions/:id/accept', acceptSuggestion],
+    ['POST', '/api/suggestions/:id/dismiss', dismissSuggestion],
     ['GET', '/api/feed/:token.ics', calendarFeed, { open: true }],
   ];
   const routes = table.map(([method, path, handler, opts = {}]) => ({
@@ -834,6 +978,9 @@ export function createApp({
       if (res.headersSent) return;
       if (err instanceof HttpError) {
         send(res, err.status, { error: err.code });
+      } else if (err instanceof FetchError) {
+        const unreachable = ['calendar_unreachable', 'calendar_timeout', 'google_failed'].includes(err.code);
+        send(res, unreachable ? 502 : 400, { error: err.code });
       } else if (err instanceof AssistantError) {
         send(res, err.code === 'ai_off' ? 503 : 502, { error: err.code });
       } else {

@@ -67,7 +67,7 @@ The `web/` folder also runs with no server. Everything is then saved only on tha
 npm test
 ```
 
-There are 66 tests: the sentence reader, the permission rules, the reminder scheduler and calendar feed, "needs attention", handoffs and pickup updates, and the whole API end to end. A headless-browser walkthrough and the measurements behind it are written up in [docs/TEST-REPORT.md](docs/TEST-REPORT.md).
+There are 81 tests: the sentence reader, the permission rules, the reminder scheduler and calendar feed, "needs attention", handoffs and pickup updates, and the whole API end to end. A headless-browser walkthrough and the measurements behind it are written up in [docs/TEST-REPORT.md](docs/TEST-REPORT.md).
 
 ---
 
@@ -175,6 +175,11 @@ Invite codes and contact details are only shown to parents. Families can never s
 | POST | `/api/items/:id/answer` | the asked person | Yes or no |
 | POST | `/api/items/:id/claim` | member | "I'll take it" for something nobody is taking care of |
 | POST | `/api/items/:id/pickup` | the driver | On my way, I'm here, Got them |
+| POST | `/api/connections/ics` | member | Connect a calendar link (checked before saving) |
+| POST | `/api/connections/file` | member | Import a calendar file |
+| POST / DELETE | `/api/connections/:id/sync`, `/api/connections/:id` | owner | Check now / disconnect |
+| GET | `/api/connect/google/start`, `/callback` | member | Google sign-in (Calendar or Gmail, read-only) |
+| POST | `/api/suggestions/:id/accept`, `/dismiss`, `/api/suggestions/accept-all` | owner | Add or skip what Daymate found |
 
 ---
 
@@ -203,6 +208,8 @@ Invite codes and contact details are only shown to parents. Families can never s
 - **Made for phones.** Swipe a reminder right to finish it or left to move it to tomorrow. Pull down to refresh. Press and hold Add for quick actions (speak, photo, type, paste). Paste what you copied from a school email or group chat. On Android, share a photo or text straight to Daymate, and long-press the app icon for shortcuts.
 - **Kitchen display** (`#/display`): any old tablet becomes the family calendar on the wall. Big clock, today, don't forget, tomorrow. It keeps the screen awake, refreshes itself and goes dark at night.
 - **Dark mode**, automatic or chosen in Settings, with every color pair measured against WCAG AA.
+- **Bring in what you already use** (`#/connect`): Google Calendar, Apple iCloud, Outlook, school and team calendars by private link, a calendar file, and (with Google sign-in turned on) Google Calendar and Gmail in one tap. Each asks permission in plain words first. Daymate checks every 30 minutes and shows "Found 3 new things" on Today; you add them with a tap. Links and tokens are stored encrypted. See [docs/CONNECTIONS-PLAN.md](docs/CONNECTIONS-PLAN.md).
+- **English, Spanish and Korean** (한국어), including notifications, voice input, dates, and a Korean sentence reader that works without the AI key.
 
 **Known limits, on purpose:** monthly repeats, two-way calendar sync, and passkeys. The rules engine understands English; other languages use the AI reader. iPhone web apps can't use the Share menu, home-screen widgets or icon shortcuts; those work on Android.
 

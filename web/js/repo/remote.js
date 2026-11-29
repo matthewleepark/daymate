@@ -74,6 +74,15 @@ export function createRemoteRepo({ ai, push = false }) {
     pickupStatus: (id, { status, date }) => api('POST', `/items/${encodeURIComponent(id)}/pickup`, { status, date }),
     updateMe: (patch) => api('PATCH', '/me', patch),
 
+    // Connected calendars and inboxes
+    connectIcs: (body) => api('POST', '/connections/ics', body),
+    importCalendarFile: (text, label, filename) => api('POST', '/connections/file', { text, label, filename }),
+    syncConnection: (id) => api('POST', `/connections/${encodeURIComponent(id)}/sync`, {}),
+    removeConnection: (id) => api('DELETE', `/connections/${encodeURIComponent(id)}`),
+    acceptSuggestion: (id, overrides) => api('POST', `/suggestions/${encodeURIComponent(id)}/accept`, { overrides }),
+    acceptAllSuggestions: (ids) => api('POST', '/suggestions/accept-all', { ids }),
+    dismissSuggestion: (id) => api('POST', `/suggestions/${encodeURIComponent(id)}/dismiss`, {}),
+
     pushKey: () => api('GET', '/push/key'),
     pushSubscribe: (subscription) => api('POST', '/push/subscribe', { subscription }),
     pushUnsubscribe: (endpoint) => api('POST', '/push/unsubscribe', { endpoint }),

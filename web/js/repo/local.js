@@ -6,7 +6,8 @@
 import { buildSampleFamily, sampleFlyerProposals } from '../core/sample.js';
 import { understandText } from '../core/understand.js';
 import { ROLES, ACCESS, COLORS, PICKUP_STATUS, defaultAccess, isManagerFor, nextColor, sanitizeItem, itemProblems, cleanPhone } from '../core/family.js';
-import { isValidTime, isValidISODate, occursOn } from '../core/dates.js';
+import { isValidTime, isValidISODate, occursOn, todayISO } from '../core/dates.js';
+import { parseIcs, eventsToProposals, alreadyPlanned } from '../core/ics-import.js';
 
 const KEY = 'daymate:family:v1';
 
@@ -317,6 +318,90 @@ export function createLocalRepo() {
         if ((it.repeat || 'none') !== 'none') it.doneDates = [...new Set([...(it.doneDates || []), day])].sort();
         else if (!it.done) Object.assign(it, { done: true, doneAt: new Date().toISOString(), doneBy: data.meId });
       }
+      return result();
+    },
+
+    // ---------- calendars (preview mode can import a file; links and Google need the server) ----------
+
+    async connectIcs() {
+      throw new RepoError('needs_server', 400);
+    },
+
+    async importCalendarFile(text, label, filename) {
+      requireFamily();
+      if (!/BEGIN:VCALENDAR/i.test(String(text || ''))) throw new RepoError('not_a_calendar', 400);
+      const parsed = parseIcs(text);
+      let zone = 'UTC';
+      try {
+        zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      } catch {
+        zone = 'UTC';
+      }
+      const name = clean(label || parsed.calendarName || filename || 'Calendar file', 60);
+      let conn = (data.connections || []).find((c) => c.kind === 'file' && c.label === name);
+      if (conn) Object.assign(conn, { eventCount: parsed.events.length, lastSyncAt: new Date().toISOString() });
+      else {
+        conn = { id: uid(), kind: 'file', provider: 'other', label: name, status: 'ok', eventCount: parsed.events.length, lastSyncAt: new Date().toISOString() };
+        data.connections = [...(data.connections || []), conn];
+      }
+      data.suggestions = data.suggestions || [];
+      data.decidedKeys = data.decidedKeys || [];
+      const found = eventsToProposals(parsed.events, {
+        today: todayISO(), timeZone: zone, members: data.members.map(({ id, name, role }) => ({ id, name, role })), ownerId: data.meId, days: 120, sourceLabel: conn.label,
+      });
+      let added = 0;
+      for (const { key, proposal } of found) {
+        const sourceKey = `file|${key}`;
+        if (alreadyPlanned(proposal, data.items) || alreadyPlanned(proposal, data.suggestions.map((s) => s.proposal))
+          || data.decidedKeys.includes(sourceKey) || data.suggestions.some((s) => s.sourceKey === sourceKey)) continue;
+        data.suggestions.push({ id: uid(), connectionId: conn.id, sourceKey, proposal, createdAt: new Date().toISOString() });
+        added++;
+      }
+      return result({ connectionId: conn.id, added, count: parsed.events.length });
+    },
+
+    async syncConnection() {
+      requireFamily();
+      return result({ added: 0 });
+    },
+
+    async removeConnection(id) {
+      requireFamily();
+      data.connections = (data.connections || []).filter((c) => c.id !== id);
+      data.suggestions = (data.suggestions || []).filter((s) => s.connectionId !== id);
+      return result();
+    },
+
+    async acceptSuggestion(id, overrides = {}) {
+      requireFamily();
+      const sg = (data.suggestions || []).find((s) => s.id === id);
+      if (!sg) throw new RepoError('not_found', 404);
+      const res = await this.addItem({ ...sg.proposal, ...(overrides || {}), source: 'calendar' });
+      data.suggestions = data.suggestions.filter((s) => s.id !== id);
+      data.decidedKeys = [...(data.decidedKeys || []), sg.sourceKey];
+      return result({ itemId: res.itemId });
+    },
+
+    async acceptAllSuggestions(ids) {
+      requireFamily();
+      let added = 0;
+      for (const sg of [...(data.suggestions || [])]) {
+        if (ids && !ids.includes(sg.id)) continue;
+        try {
+          await this.acceptSuggestion(sg.id);
+          added++;
+        } catch {
+          // stays for the person to fix
+        }
+      }
+      return result({ added });
+    },
+
+    async dismissSuggestion(id) {
+      requireFamily();
+      const sg = (data.suggestions || []).find((s) => s.id === id);
+      data.suggestions = (data.suggestions || []).filter((s) => s.id !== id);
+      if (sg) data.decidedKeys = [...(data.decidedKeys || []), sg.sourceKey];
       return result();
     },
 

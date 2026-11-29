@@ -66,7 +66,42 @@ const TEXT = {
       s.busiest ? `Día más ocupado: ${s.busiestName}.` : '',
     ].filter(Boolean).join(' '),
   },
+  ko: {
+    appName: 'Daymate',
+    checkinTitle: '오늘 우리 가족',
+    checkinTitleEvening: '내일 우리 가족',
+    count: (n, evening) => (n === 0 ? `${evening ? '내일' : '오늘'}은 일정이 없어요.` : `${evening ? '내일' : '오늘'} 일정은 ${n}개예요.`),
+    at: (title, time) => `${title}: ${time}.`,
+    pickup: (name, title, time) => `${name}님: ${title}${time ? ` ${time}` : ''}.`,
+    remember: (title) => `기억하세요: ${title}.`,
+    todo: (title) => `아직 남은 일: ${title}.`,
+    itemTitle: { appointment: '예약', event: '곧 있어요', task: '할 일', reminder: '잊지 마세요', pickup: '픽업' },
+    soon: (time) => time,
+    tomorrow: '내일',
+    today: '오늘',
+    forWho: (names) => `${names}님`,
+    where: (place) => `@ ${place}`,
+    timeLabel: { morning: '아침에', afternoon: '오후에', evening: '저녁에', tonight: '오늘 밤', beforeSchool: '등교 전', afterSchool: '방과 후', beforeWork: '출근 전', afterWork: '퇴근 후', lunch: '점심시간에', dinner: '저녁 식사 때', bedtime: '잘 시간에' },
+    askTitle: '이거 맡아 줄 수 있어요?',
+    askBody: (by, what, note) => `${by}님의 부탁: ${what}${note ? ` · “${note}”` : ''}`,
+    askYes: (name) => `${name}님이 맡기로 했어요`,
+    askNo: (name) => `${name}님은 못 한대요`,
+    askNoBody: (what) => `${what}. 아직 맡을 사람이 필요해요.`,
+    claimed: (name) => `${name}님이 맡았어요`,
+    pickupStatus: { onway: (name) => `${name}님이 가는 중이에요`, here: (name) => `${name}님이 도착했어요`, done: (name, kids) => `${name}님이 ${kids || '아이들'}을(를) 데려왔어요` },
+    and: '및',
+    weekTitle: '다가오는 한 주',
+    weekBody: (s) => [
+      `계획 ${s.total}개.`,
+      s.unowned ? `${s.unowned}개는 맡을 사람이 필요해요.` : '모두 맡은 사람이 있어요.',
+      s.clashes ? `겹치는 일정 ${s.clashes}개.` : '',
+      s.busiest ? `가장 바쁜 날: ${s.busiestName}.` : '',
+    ].filter(Boolean).join(' '),
+  },
 };
+
+const LOCALES = { en: 'en-US', es: 'es-ES', ko: 'ko-KR' };
+const localeOf = (lang) => LOCALES[lang] || 'en-US';
 
 function dayWord(t, lang, date, today) {
   if (!date) return '';
@@ -76,7 +111,7 @@ function dayWord(t, lang, date, today) {
   const diff = Math.round((new Date(y, m - 1, d) - new Date(ty, tm - 1, td)) / 86400000);
   if (diff === 1) return t.tomorrow;
   const opts = diff > 1 && diff < 7 ? { weekday: 'long' } : { weekday: 'short', month: 'short', day: 'numeric' };
-  return new Intl.DateTimeFormat(lang === 'es' ? 'es-ES' : 'en-US', opts).format(new Date(y, m - 1, d));
+  return new Intl.DateTimeFormat(localeOf(lang), opts).format(new Date(y, m - 1, d));
 }
 
 function joinNames(t, list) {
@@ -92,7 +127,7 @@ function whatAndWhen(t, lang, item, today) {
 
 function fmtTime(lang, hhmm) {
   const [h, m] = hhmm.split(':').map(Number);
-  return new Intl.DateTimeFormat(lang === 'es' ? 'es-ES' : 'en-US', { hour: 'numeric', minute: '2-digit' }).format(new Date(2000, 0, 1, h, m));
+  return new Intl.DateTimeFormat(localeOf(lang), { hour: 'numeric', minute: '2-digit' }).format(new Date(2000, 0, 1, h, m));
 }
 
 function when(t, lang, item) {
@@ -127,7 +162,7 @@ export function notificationText(lang, kind, data) {
   if (kind === 'week') {
     const s = data.summary;
     const busiestName = s.busiest
-      ? new Intl.DateTimeFormat(lang === 'es' ? 'es-ES' : 'en-US', { weekday: 'long' }).format(new Date(`${s.busiest.date}T12:00:00`))
+      ? new Intl.DateTimeFormat(localeOf(lang), { weekday: 'long' }).format(new Date(`${s.busiest.date}T12:00:00`))
       : '';
     return { title: t.weekTitle, body: t.weekBody({ ...s, busiestName }), url: '#/week', tag: `week-${data.today}` };
   }

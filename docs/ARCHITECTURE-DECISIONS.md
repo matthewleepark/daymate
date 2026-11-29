@@ -84,6 +84,15 @@ Short records of the decisions that shape Daymate, with the reasoning and what w
 **Decision.** Every color is a CSS custom property. Dark mode redefines the tokens under `prefers-color-scheme: dark` (unless the person chose Light) and under `data-theme="dark"`. Hard-coded colors were replaced with tokens such as `--on-accent`, `--clay-ink` and `--tabbar-bg`. The kitchen display forces dark between 9 PM and 6 AM.
 **Why.** One switch, no duplicated component styles, and contrast can be checked token by token (all 35 checked pairs pass AA in both themes).
 
+## ADR-18 Connections produce suggestions, never items
+**Decision.** Calendars and inboxes a person connects are read on the server (calendar links every 30 minutes, Google through its API) and turned into rows in `suggestions`, visible only to that person. Adding one creates a normal item. Each suggestion has a stable source key, so nothing is suggested twice, and events already in the plan or already waiting are skipped.
+**Why.** Keeps the product's one rule: nothing goes in without a person confirming it. Also keeps a work calendar from flooding the family plan.
+**Consequences.** One calendar reader (`web/js/core/ics-import.js`) serves calendar links, Google events (converted to the same shape) and file imports, on the server and in preview mode. Links and refresh tokens are encrypted with a key outside the database (`server/secrets.js`). Pasted links go through `server/safe-fetch.js`, which refuses private addresses and pins the checked address to stop DNS rebinding.
+
+## ADR-19 A rules reader per language
+**Decision.** Korean sentences go to `web/js/core/understand-ko.js` (detected by Hangul), which handles particles on names, 오전/오후, 요일 and Korean time words. Both readers return the same proposal through `buildProposal`.
+**Why.** Korean word order and particles don't fit the English patterns, and typing should work offline and without an AI key in every language the app offers. Spanish still relies on the AI reader for free text.
+
 ## Decisions deliberately not taken
 - **No TypeScript, no framework, no bundler** until the codebase stops being readable without them.
 - **No ORM.** SQL in one file is clearer.

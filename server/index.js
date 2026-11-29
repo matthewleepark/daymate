@@ -10,6 +10,7 @@
 //   PUBLIC_ORIGIN=https://daymate.example.com   the address families use (for the CSRF check)
 //   PUSH=0                           turn push notifications off (on by default)
 //   VAPID_CONTACT=mailto:you@example.com   contact address sent with push messages
+//   GOOGLE_CLIENT_ID=...  GOOGLE_CLIENT_SECRET=...   one-tap Google Calendar and Gmail
 
 import http from 'node:http';
 import { networkInterfaces } from 'node:os';
@@ -21,6 +22,8 @@ import { createAssistant } from './assistant.js';
 import { createApp } from './app.js';
 import { loadOrCreateVapidKeys, createPusher } from './push.js';
 import { startScheduler } from './notify.js';
+import { createConnections } from './connections.js';
+import { loadOrCreateSecretKey, createVault } from './secrets.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(here, '..');
@@ -44,10 +47,19 @@ const pusher = createPusher({
   contact: process.env.VAPID_CONTACT || 'mailto:daymate@example.com',
   repo,
 });
+const connections = createConnections({
+  repo,
+  vault: createVault(loadOrCreateSecretKey(resolve(dirname(DB_FILE), 'secret.key'))),
+  assistant,
+  pusher,
+  google: { clientId: process.env.GOOGLE_CLIENT_ID, clientSecret: process.env.GOOGLE_CLIENT_SECRET },
+});
+const stopConnections = connections.start();
 const app = createApp({
   repo,
   assistant,
   pusher,
+  connections,
   webRoot: resolve(projectRoot, 'web'),
   secureCookies: process.env.SECURE_COOKIES === '1',
   trustProxy: process.env.TRUST_PROXY === '1',
@@ -66,11 +78,13 @@ server.listen(PORT, HOST, () => {
   for (const url of lan) console.log(`  On your Wi-Fi:      ${url}`);
   console.log(`  Database:           ${DB_FILE}`);
   console.log(`  AI reader:          ${assistant.ai ? `on (${assistant.model})` : 'off (add ANTHROPIC_API_KEY to .env to turn it on)'}`);
-  console.log(`  Reminders (push):   ${pusher.enabled ? 'on' : 'off'}\n`);
+  console.log(`  Reminders (push):   ${pusher.enabled ? 'on' : 'off'}`);
+  console.log(`  Google sign-in:     ${connections.googleOn ? 'on (Calendar and Gmail)' : 'off (calendar links still work; add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to .env for one-tap Google)'}\n`);
 });
 
 function shutdown() {
   stopScheduler();
+  stopConnections();
   server.close(() => {
     repo.close();
     process.exit(0);

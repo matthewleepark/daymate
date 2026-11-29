@@ -127,6 +127,12 @@ function view() {
     ${feedSection()}
 
     <div class="sheet-section">
+      <h3>${icon('link', { size: 20 })}${esc(t('conn.settingsTitle'))}</h3>
+      <p class="help">${esc(store.connections.length ? t('conn.settingsOn', { n: store.connections.length }) : t('conn.settingsOff'))}</p>
+      <button class="btn btn-secondary btn-block" type="button" data-action="you-connect" style="margin-top:.7rem">${icon('calendar')}<span>${esc(t('conn.settingsButton'))}</span></button>
+    </div>
+
+    <div class="sheet-section">
       <h3>${icon('monitor', { size: 20 })}${esc(t('display.title'))}</h3>
       <p class="help">${esc(t('display.help'))}</p>
       <button class="btn btn-secondary btn-block" type="button" data-action="you-display" style="margin-top:.7rem">${icon('monitor')}<span>${esc(t('display.start'))}</span></button>
@@ -220,6 +226,10 @@ export function openYouSheet() {
     'you-lang': (el) => {
       setLanguage(el.value);
       store.setPrefs({ lang: el.value });
+      // Parents set the language notifications are written in, for the whole family.
+      if (store.mode === 'server' && store.isManager() && store.household?.language !== el.value) {
+        attempt(() => store.apply(store.repo.updateHousehold({ language: el.value })));
+      }
       refresh();
       sheet.update(view());
     },
@@ -235,6 +245,10 @@ export function openYouSheet() {
         toast(t(phone ? 'phone.saved' : 'phone.removed'));
         sheet.update(view());
       }
+    },
+    'you-connect': () => {
+      sheet.close();
+      go('/connect');
     },
     'you-display': () => {
       sheet.close();

@@ -102,3 +102,11 @@ Ready for a moderated pilot with real families on a private HTTPS staging URL. B
 **Contrast:** 35 new or changed pairs measured, all pass (dark body text 14.5:1, lowest text pair 4.75:1 on the pickup card, control borders 3.5:1).
 
 **Not tested:** real push delivery of the new notifications, the Android share target and app shortcuts (need an installed app on a phone over HTTPS), the screen wake lock on a real tablet, and VoiceOver/TalkBack on the new cards.
+
+## 9. Round 3 (2026-11-28): Korean, connected calendars and email
+
+**Automated:** 81 tests, 81 pass. New: `test/understand-ko.test.js` (5: appointment with a name and particle, grandparent pickup after school, guessed times and 반, repeats/ranges/places, dates/tasks/reminders and 제가) and `test/connections.test.js` (10: time zones and all-day events, repeats/EXDATE/cancelled/own-feed, folded lines and DST, private-address blocking, encryption and tampering, link connect → suggest → add → dismiss → no repeats, already-planned skipping and edits before adding, file import and privacy between members, Google sign-in flow with a fake Google, duplicate files and the same event from two calendars).
+
+**Browser (headless Edge, phone size):** Connect screen with phone guess; Apple permission sheet; numbered link steps; a private address refused; a real public Google calendar link (US holidays) connected and found 5 upcoming events; a school .ics file found 4; review sheet, detail, add; "Found N new things" card on Today and adding from it; the whole app in Korean (Today, Add with a Korean sentence, Reminders, Connect, Week, Settings). Bugs found and fixed: source-card titles squeezed by the tag; the same file imported twice made duplicates; an imported file was named after its file name instead of the calendar.
+
+**Not tested:** real Google sign-in and Gmail (needs a Google client ID, which is the server owner's to create), Apple and Outlook links with real accounts, Korean voice recognition on a phone.
