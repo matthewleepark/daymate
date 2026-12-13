@@ -3,7 +3,7 @@
 // version when online; the saved copy is only used when offline.
 // Family data (/api/) is never cached here.
 
-const CACHE = 'daymate-v2';
+const CACHE = 'daymate-v5';
 const SHELL = [
   './',
   './index.html',
@@ -11,17 +11,25 @@ const SHELL = [
   './icons/icon.svg',
   './css/styles.css',
   './js/app.js',
+  './js/core/attention.js',
   './js/core/checkin.js',
+  './js/core/ics-import.js',
+  './js/core/understand-ko.js',
   './js/core/dates.js',
   './js/core/family.js',
   './js/core/sample.js',
   './js/core/understand.js',
   './js/i18n.js',
+  './js/i18n-en.js',
+  './js/i18n-es.js',
+  './js/i18n-ko.js',
   './js/main.js',
   './js/push.js',
   './js/repo/local.js',
   './js/repo/remote.js',
   './js/screens/add.js',
+  './js/screens/connect.js',
+  './js/screens/display.js',
   './js/screens/family.js',
   './js/screens/invite.js',
   './js/screens/join.js',
@@ -30,13 +38,21 @@ const SHELL = [
   './js/screens/reminders.js',
   './js/screens/setup.js',
   './js/screens/today.js',
+  './js/screens/week.js',
   './js/screens/welcome.js',
   './js/store.js',
+  './js/sync.js',
+  './js/ui/attention.js',
   './js/ui/html.js',
   './js/ui/icons.js',
   './js/ui/items.js',
   './js/ui/overlay.js',
   './js/ui/people.js',
+  './js/ui/pull.js',
+  './js/ui/quick.js',
+  './js/ui/suggestions.js',
+  './js/ui/swipe.js',
+  './js/ui/theme.js',
   './js/ui/you.js',
 ];
 
@@ -47,7 +63,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== SHARE_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -83,8 +99,27 @@ self.addEventListener('notificationclick', (event) => {
   }));
 });
 
+// "Share to Daymate" from another app (Android, when installed). A photo is
+// kept for the Add screen to read; text or a link goes straight to Add.
+const SHARE_CACHE = 'daymate-share';
+async function receiveShare(request) {
+  const form = await request.formData();
+  const file = form.get('image');
+  if (file && typeof file === 'object' && file.size) {
+    const cache = await caches.open(SHARE_CACHE);
+    await cache.put('./shared-image', new Response(file, { headers: { 'Content-Type': file.type || 'image/jpeg' } }));
+    return Response.redirect('./#/add/photo?shared=1', 303);
+  }
+  const text = [form.get('title'), form.get('text'), form.get('url')].filter(Boolean).join(' ').trim().slice(0, 500);
+  return Response.redirect(text ? `./#/add/type?text=${encodeURIComponent(text)}` : './#/add', 303);
+}
+
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
+  if (event.request.method === 'POST' && url.origin === self.location.origin && url.pathname.endsWith('/share-target')) {
+    event.respondWith(receiveShare(event.request).catch(() => Response.redirect('./#/add', 303)));
+    return;
+  }
   if (event.request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.includes('/api/')) return;
   event.respondWith(
     fetch(event.request)

@@ -1,0 +1,42 @@
+name: Something is not working
+description: Report a bug in Daymate
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you see, and what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it too?
+      placeholder: |
+        1. Open Today
+        2. Tap ...
+        3. See ...
+    validations:
+      required: true
+  - type: dropdown
+    id: device
+    attributes:
+      label: Device
+      options: [iPhone, Android phone, iPad or tablet, Computer]
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Version
+      options: [With the Daymate server (npm start), Preview (GitHub Pages), Not sure]
+  - type: dropdown
+    id: language
+    attributes:
+      label: Language
+      options: [English, Español, 한국어]
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else? (screenshots help)

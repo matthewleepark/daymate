@@ -67,7 +67,7 @@ The `web/` folder also runs with no server. Everything is then saved only on tha
 npm test
 ```
 
-There are 50 tests: the sentence reader, the permission rules, the reminder scheduler and calendar feed, and the whole API end to end. A headless-browser walkthrough and the measurements behind it are written up in [docs/TEST-REPORT.md](docs/TEST-REPORT.md).
+There are 83 tests: the sentence reader, the permission rules, the reminder scheduler and calendar feed, "needs attention", handoffs and pickup updates, and the whole API end to end. A headless-browser walkthrough and the measurements behind it are written up in [docs/TEST-REPORT.md](docs/TEST-REPORT.md).
 
 ---
 
@@ -77,31 +77,39 @@ There are 50 tests: the sentence reader, the permission rules, the reminder sche
 daymate/
 ├─ web/                      The app (plain HTML, CSS and JavaScript, no build step)
 │  ├─ index.html
-│  ├─ css/styles.css         The design system (colors, type, every component)
+│  ├─ css/styles.css         The design system: color tokens (light and dark), type, every component
 │  ├─ js/
 │  │  ├─ main.js, app.js     Start-up, router, shared navigation, event wiring
 │  │  ├─ store.js            Picks where data lives: the server, or this device
-│  │  ├─ i18n.js             English + Spanish, dates/times per region
-│  │  ├─ screens/            One file per screen
-│  │  ├─ ui/                 Shared pieces: item rows, sheets, settings, invites
+│  │  ├─ sync.js             Offline: the saved plan, the outbox, and quiet refreshes
+│  │  ├─ i18n.js             Dates, times and plurals per region
+│  │  ├─ i18n-en.js, -es, -ko  The words, one file per language (a test checks they match)
+│  │  ├─ screens/            One file per screen (Today, Add, Family, Week, Connect, Display...)
+│  │  ├─ ui/                 Shared pieces: item rows and sheets, templates (html.js), swipe, pull, quick add
 │  │  ├─ repo/               local.js (on-device) and remote.js (talks to the API)
 │  │  └─ core/               Logic shared with the server (see below)
-│  ├─ manifest.webmanifest   Makes it installable
-│  └─ sw.js                  Lets it open offline
+│  ├─ manifest.webmanifest   Makes it installable (shortcuts, Android share target)
+│  └─ sw.js                  Opens offline, shows notifications, receives shared photos
 ├─ server/                   The backend (Node.js, no framework)
-│  ├─ index.js               Starts the server
-│  ├─ app.js                 Routes, security checks, static files
+│  ├─ index.js               Starts the server and the background jobs
+│  ├─ app.js                 Core routes, security checks, static files
+│  ├─ http.js                Small helpers shared by the routes
+│  ├─ routes/                handoffs.js ("can you take this?", pickups), connections.js (calendars)
 │  ├─ db.js                  SQLite database and every query
 │  ├─ auth.js                Sessions, invite codes, rate limiting
 │  ├─ permissions.js         Who can see and change what
 │  ├─ assistant.js           The Family Memory Assistant (rules + Claude)
 │  ├─ push.js, notify.js     Web push (VAPID) and the per-minute reminder scheduler
+│  ├─ connections.js         Reads connected calendars and Gmail, makes suggestions
+│  ├─ safe-fetch.js          Fetches pasted calendar links safely (no private addresses)
+│  ├─ secrets.js             Encrypts calendar links and sign-in tokens
 │  └─ ics.js                 The private calendar feed (iCalendar)
 ├─ test/                     Automated tests (node --test)
-└─ docs/                     Blueprint, research, roadmap, audits and the user-test script
+├─ docs/                     Blueprint, research, roadmap, audits, connections plan
+└─ .github/                  Tests on every push, Pages preview, PR and issue templates
 ```
 
-`web/js/core/` holds plain JavaScript with no browser or server code: dates, family rules, the sentence reader and the check-in. Both the app and the server import the same files, so a sentence is understood the same way in both places.
+`web/js/core/` holds plain JavaScript with no browser or server code: dates, family rules, the sentence readers (English and Korean), the calendar-file reader, "needs attention" and the check-in. Both the app and the server import the same files, so a sentence is understood the same way in both places.
 
 ---
 
@@ -169,6 +177,16 @@ Invite codes and contact details are only shown to parents. Families can never s
 | POST | `/api/me/feed` | member | Create or renew your private calendar link |
 | GET | `/api/feed/:token.ics` | link holder | Read-only iCalendar feed of what that person may see |
 | POST | `/api/logout/all` | member | Sign out on every device |
+| PATCH | `/api/me` | member | Your own phone number (shared with your family for pickups) |
+| POST / DELETE | `/api/items/:id/ask` | editor | "Can you take this?" to someone / take the question back |
+| POST | `/api/items/:id/answer` | the asked person | Yes or no |
+| POST | `/api/items/:id/claim` | member | "I'll take it" for something nobody is taking care of |
+| POST | `/api/items/:id/pickup` | the driver | On my way, I'm here, Got them |
+| POST | `/api/connections/ics` | member | Connect a calendar link (checked before saving) |
+| POST | `/api/connections/file` | member | Import a calendar file |
+| POST / DELETE | `/api/connections/:id/sync`, `/api/connections/:id` | owner | Check now / disconnect |
+| GET | `/api/connect/google/start`, `/callback` | member | Google sign-in (Calendar or Gmail, read-only) |
+| POST | `/api/suggestions/:id/accept`, `/dismiss`, `/api/suggestions/accept-all` | owner | Add or skip what Daymate found |
 
 ---
 
@@ -187,7 +205,20 @@ Invite codes and contact details are only shown to parents. Families can never s
 
 **Also built since the MVP:** repeating items ("every Tuesday", "weekdays", "every day"; tick or delete one day without touching the series) and a private calendar link per person for Apple, Google or Outlook. On iPhone, reminders need the app added to the Home Screen first; the app explains this.
 
-**Known limits, on purpose:** monthly repeats, two-way calendar sync, and passkeys. The rules engine understands English; other languages use the AI reader.
+### What makes Daymate different
+
+- **"Can you take this?"** Ask another adult (or a child, for their own chores) to take something. They answer with one tap, and you get a notification either way. For one day of a repeating pickup, only that day changes hands. Anything with nobody on it has an **"I'll take it"** button.
+- **Needs attention.** Today shows what in the next 7 days has nobody taking care of it, who is down for two things at once, and which questions are still waiting for an answer.
+- **The week ahead** (`#/week`): a bar chart of how busy each day is, the open issues, and the plan day by day. On Sunday at 7 PM the parents get it as a notification.
+- **Grandparent-first pickups.** The person doing a pickup gets a "Your pickup" card on Today up to 3 hours before: who, where, a countdown, **Directions**, **Call** the parent, and three big steps (**On my way**, **I'm here**, **Got them**) that notify the parents. Everyone sees the progress on the timeline.
+- **Works without signal.** In server mode the last plan is saved on the phone. Offline, a calm banner says how old it is, and ticking things off, adding something (read by the on-device rules) and pickup updates are saved and sent when the connection returns. The plan also refreshes itself every minute and when the app comes back to the front.
+- **Made for phones.** Swipe a reminder right to finish it or left to move it to tomorrow. Pull down to refresh. Press and hold Add for quick actions (speak, photo, type, paste). Paste what you copied from a school email or group chat. On Android, share a photo or text straight to Daymate, and long-press the app icon for shortcuts.
+- **Kitchen display** (`#/display`): any old tablet becomes the family calendar on the wall. Big clock, today, don't forget, tomorrow. It keeps the screen awake, refreshes itself and goes dark at night.
+- **Dark mode**, automatic or chosen in Settings, with every color pair measured against WCAG AA.
+- **Bring in what you already use** (`#/connect`): Google Calendar, Apple iCloud, Outlook, school and team calendars by private link, a calendar file, and (with Google sign-in turned on) Google Calendar and Gmail in one tap. Each asks permission in plain words first. Daymate checks every 30 minutes and shows "Found 3 new things" on Today; you add them with a tap. Links and tokens are stored encrypted. See [docs/CONNECTIONS-PLAN.md](docs/CONNECTIONS-PLAN.md).
+- **English, Spanish and Korean** (한국어), including notifications, voice input, dates, and a Korean sentence reader that works without the AI key.
+
+**Known limits, on purpose:** monthly repeats, two-way calendar sync, and passkeys. The rules engine understands English; other languages use the AI reader. iPhone web apps can't use the Share menu, home-screen widgets or icon shortcuts; those work on Android.
 
 ## Where this is going
 

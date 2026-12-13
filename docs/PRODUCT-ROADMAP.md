@@ -24,11 +24,12 @@ Goal: a private pilot can start.
 
 Exit: 8 of 10 families finish setup and add a first item with no help (success threshold already in USER-TESTING.md).
 
+## Done on 2026-11-28 (pulled forward from Next)
+Handoffs ("Can you take this?" and "I'll take it"), Needs attention and The week ahead with a Sunday preview, the grandparent pickup card with status updates, offline support, kitchen display mode, Android share target and shortcuts, swipe and pull gestures, quick add and paste, and dark mode. These target the "second adult opens it without being asked" goal directly, so the pilot can now measure them.
+
 ## Next (December 2026 – January 2027): make it stick
 Goal: the second adult in the family opens Daymate without being asked.
 - **Reminder timing choices** per item and per person (H2).
-- **Kitchen display mode** on any tablet (H1).
-- **Share-sheet capture** of flyers and screenshots (H5).
 - **Note kind** for status sentences (H4).
 - **Monthly and every-other-week repeats** (H6).
 - Parser additions driven only by sentences pilot families actually said.

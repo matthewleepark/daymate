@@ -30,6 +30,7 @@ export function render() {
       ${rows ? `<ul class="people-list">${rows}</ul>` : `<p class="empty">${icon('users')}<span>${esc(t('invite.nobody'))}</span></p>`}
       <button class="btn btn-soft btn-block btn-lg" type="button" data-action="invite-new" style="margin-top:.9rem">${icon('user-plus')}<span>${esc(t('invite.someoneNew'))}</span></button>
 
+      <a class="connect-link connect-link-card" href="#/connect">${icon('calendar', { size: 22 })}<span><strong>${esc(t('conn.setupTitle'))}</strong><small>${esc(t('conn.setupText'))}</small></span>${icon('chevron-right', { size: 18, cls: 'flip-rtl' })}</a>
       <div class="sticky-actions">
         <a class="btn btn-primary btn-lg btn-block" href="#/today"><span>${esc(t('invite.finish'))}</span>${icon('arrow-right', { cls: 'flip-rtl' })}</a>
       </div>

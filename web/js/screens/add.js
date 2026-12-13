@@ -8,10 +8,11 @@
 import { store } from '../store.js';
 import { t, tn, fmtDate, locale, relativeDay, lang } from '../i18n.js';
 import { icon } from '../ui/icons.js';
-import { esc, avatar, kindBadge, peopleChips, pageHeader, timeText } from '../ui/html.js';
+import { esc, avatar, kindBadge, peopleChips, pageHeader, timeText, shortWhen } from '../ui/html.js';
 import { detailRows, itemFormHTML, readItemForm, formProblem, showFormError, fullWhen } from '../ui/items.js';
 import { toast } from '../ui/overlay.js';
-import { attempt, refresh, go, today, errorText } from '../app.js';
+import { attempt, refresh, go, today, errorText, pasteToAdd } from '../app.js';
+import { canPaste } from '../ui/quick.js';
 import { openQuestions } from '../core/understand.js';
 import { sampleFlyerImage, sampleFlyerProposals } from '../core/sample.js';
 import { addDays, daysBetween } from '../core/dates.js';
@@ -51,6 +52,14 @@ function speechSupported() {
 function examples() {
   const kid = store.members.find((m) => m.role === 'child');
   const grand = store.members.find((m) => m.role === 'grandparent');
+  if (lang() === 'ko') {
+    return [
+      '축구 연습은 화요일 오후 4시 반',
+      `${kid ? kid.name : '지민'}이 다음 주 금요일 오후 3시에 치과 예약`,
+      grand ? `${grand.name}가 방과 후에 아이들 데리러 가요` : '목요일 퇴근 후에 약 찾아오기',
+      '내일 준비물 챙기기',
+    ];
+  }
   if (lang() === 'es' && store.ai) {
     return [
       'El entrenamiento de fútbol es el martes a las 4:30',
@@ -86,6 +95,25 @@ export function enter(params, query) {
   if (query.text && params.mode !== 'photo') {
     st.mode = 'type';
     understand(query.text, 'text');
+  } else if (params.mode === 'speak' && query.auto && speechSupported()) {
+    // From "quick add": start listening at once (still inside the tap that asked for it).
+    startListening();
+  } else if (params.mode === 'photo' && query.shared) {
+    readSharedPhoto();
+  }
+}
+
+/** A photo shared to Daymate from another app (Android): the service worker kept it for us. */
+async function readSharedPhoto() {
+  try {
+    const cache = await caches.open('daymate-share');
+    const hit = await cache.match('./shared-image');
+    if (!hit) return;
+    await cache.delete('./shared-image');
+    const url = URL.createObjectURL(await hit.blob());
+    if (active) readPhoto(url);
+  } catch {
+    // Nothing shared, or caches unavailable: the normal photo screen stays.
   }
 }
 
@@ -338,12 +366,20 @@ function chooseView() {
       ${option('#/add/photo', 'camera', 'tone-sky', t('add.photoTitle'), t('add.photoEx'))}
       ${option('#/add/type', 'edit', 'tone-sand', t('add.typeTitle'), t('add.typeEx'))}
     </div>
+    ${canPaste() ? `<button class="paste-row" type="button" data-action="paste">
+      <span class="tile-icon tone-lilac">${icon('clipboard')}</span>
+      <span><strong>${esc(t('paste.title'))}</strong><span class="ex">${esc(t('paste.ex'))}</span></span>
+    </button>` : ''}
+    <p class="tip">${icon('zap', { size: 18 })}<span>${esc(t('quick.tip'))}</span></p>
   </div>`;
 }
 
 function typeForm(label) {
   return `<form data-submit="type-submit" novalidate>
-    <label class="label" for="type-text">${esc(label)}</label>
+    <div class="label-row">
+      <label class="label" for="type-text">${esc(label)}</label>
+      ${canPaste() ? `<button class="btn btn-sm btn-ghost" type="button" data-action="paste-into">${icon('clipboard', { size: 18 })}<span>${esc(t('paste.button'))}</span></button>` : ''}
+    </div>
     <textarea class="textarea" id="type-text" name="text" rows="3" maxlength="500" placeholder="${esc(t('type.placeholder'))}" style="margin-top:.4rem">${esc(st.text)}</textarea>
     <button class="btn btn-primary btn-lg btn-block" type="submit" style="margin-top:1rem"><span>${esc(t('type.submit'))}</span>${icon('arrow-right', { cls: 'flip-rtl' })}</button>
   </form>`;
@@ -396,14 +432,6 @@ function thinkingView() {
     <p class="lead" role="status">${esc(t(st.photoUrl ? 'photo.reading' : 'thinking'))}</p>
     ${st.text && !st.photoUrl ? `<p class="transcript">“${esc(st.text)}”</p>` : ''}
   </div></div>`;
-}
-
-function shortWhen(p) {
-  const parts = [];
-  if (p.date) parts.push(relativeDay(p.date, today()));
-  const time = timeText(p);
-  if (time) parts.push(time);
-  return parts.join(' · ');
 }
 
 function resultsView() {
@@ -589,6 +617,21 @@ export const actions = {
     understand(text, st.mode === 'speak' ? 'voice' : 'text');
   },
   example: (el) => understand(el.dataset.text, el.dataset.source === 'voice' ? 'voice' : 'text'),
+  paste: () => pasteToAdd(),
+  'paste-into': async () => {
+    const box = document.getElementById('type-text');
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (box && text) {
+        box.value = text.slice(0, 500);
+        box.focus();
+        return;
+      }
+    } catch {
+      // Permission refused: fall through to the hint.
+    }
+    toast(t('paste.empty'));
+  },
   mic: () => {
     if (st.listening) stopListening();
     else startListening();

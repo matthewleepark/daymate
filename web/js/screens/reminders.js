@@ -26,6 +26,10 @@ function firstOfEachSeries(list) {
   });
 }
 
+function showSwipeTip() {
+  return !store.prefs.swipeTipDismissed && typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+}
+
 export function render() {
   const td = today();
   const tomorrow = addDays(td, 1);
@@ -60,6 +64,8 @@ export function render() {
       </div>
       <a class="btn btn-secondary btn-sm" href="#/add/type">${icon('plus', { size: 20 })}<span>${esc(t('reminders.add'))}</span></a>
     </div>
+    ${showSwipeTip() ? `<p class="tip tip-card">${icon('hand', { size: 20 })}<span>${esc(t('swipe.tip'))}</span>
+      <button class="icon-button" type="button" data-action="swipe-tip-close" aria-label="${esc(t('close'))}">${icon('x', { size: 20 })}</button></p>` : ''}
     ${groupHtml || `<p class="empty" style="margin-top:1.5rem">${icon('check-circle')}<span>${esc(t('reminders.empty'))}</span></p>`}
     ${done.length ? `
       <details class="group"${doneOpen ? ' open' : ''}>
@@ -70,6 +76,10 @@ export function render() {
 }
 
 export const actions = {
+  'swipe-tip-close': () => {
+    store.setPrefs({ swipeTipDismissed: true });
+    refresh();
+  },
   filter: (el) => {
     store.setPrefs({ reminderFilter: el.dataset.filter });
     refresh();

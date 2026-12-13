@@ -8,7 +8,8 @@
 //   - A child ("own") sees only their own activities.
 
 export function isInvolved(viewer, item) {
-  return item.responsibleId === viewer.id || item.forIds.includes(viewer.id) || item.createdBy === viewer.id;
+  return item.responsibleId === viewer.id || item.forIds.includes(viewer.id) || item.createdBy === viewer.id
+    || item.askTo === viewer.id; // someone asked "can you take this?" must be able to see it
 }
 
 export function canSeeItem(viewer, item) {
@@ -41,6 +42,44 @@ export function canMarkDone(viewer, item) {
   return canEditItem(viewer, item) || isInvolved(viewer, item);
 }
 
+/**
+ * Can this person be put in charge of the item (asked to take it, or take it themselves)?
+ * Children may take their own to-dos and reminders, never pickups or other people's plans.
+ * Returns an error code, or null.
+ */
+export function takeProblem(person, item) {
+  if (!person) return 'member_not_found';
+  if (person.access !== 'own') return null;
+  if (item.kind === 'pickup' || item.kind === 'appointment') return 'not_allowed';
+  if (item.forIds.some((id) => id !== person.id)) return 'not_allowed';
+  return null;
+}
+
+/** "Can you take this?": whoever may change the item may ask someone else to take it. */
+export function canAskAbout(viewer, item) {
+  return canEditItem(viewer, item);
+}
+
+/** Only the person who was asked can say yes or no. */
+export function canAnswerAsk(viewer, item) {
+  return Boolean(item.askTo) && item.askTo === viewer.id;
+}
+
+/** The person who asked, or a parent, can take the question back. */
+export function canCancelAsk(viewer, item) {
+  return Boolean(item.askTo) && (item.askBy === viewer.id || viewer.access === 'everything');
+}
+
+/** "I'll take it": anyone who can see an item that nobody is taking care of. */
+export function canClaim(viewer, item) {
+  return canSeeItem(viewer, item) && !item.responsibleId && !takeProblem(viewer, item);
+}
+
+/** "On my way", "I'm here", "Got them": only the person doing the pickup. */
+export function canUpdatePickup(viewer, item) {
+  return item.kind === 'pickup' && item.responsibleId === viewer.id;
+}
+
 /** Add people, change permissions, export or delete the family's data. */
 export function canManageFamily(viewer) {
   return viewer.isManager === true;
@@ -57,6 +96,9 @@ export function memberView(viewer, member) {
     color: member.color,
     isManager: member.isManager,
     joined: member.joined,
+    // A phone number is shared with the whole family on purpose: it is what the
+    // "Call" button on a pickup uses. Each person chooses whether to add one.
+    phone: member.phone || null,
   };
   if (self) view.feedToken = member.feedToken;
   if (manager || self) {

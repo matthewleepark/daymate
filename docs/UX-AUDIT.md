@@ -51,16 +51,22 @@ Checked through the API and permission tests rather than screenshots: a grandpar
 ### 3.2 Focus ring invisible on dark buttons (fixed)
 Measured contrast of the focus colour `#2f6b5a` against the primary button `#2e3430` is **2.04:1**, and against the listening microphone `#4e6e55` it is **1.09:1**. WCAG 2.2 criterion 2.4.11 wants a 3:1 change. Keyboard and switch users cannot see where they are when focus lands on "Yes, add it". Fix applied: the global `:focus-visible` rule now draws a light 3 px ring (paper) inside the green outline, so the focus indicator has a light gap against dark surfaces and passes 3:1 on every background.
 
-### 3.3 Largest text setting (open, medium)
+### 3.3 Largest text setting (fixed 2026-12-12)
+Fix applied: at the two larger sizes page titles are capped at about two lines, and at the largest size the hint under the title is hidden, so the first plan is on the first screen.
+
 At the largest setting the Today header ("Monday, November 9 / Good afternoon, Sarah! / Here's your family's day.") fills the screen above the fold; the first plan is below it. Recommended: at the two largest sizes, drop the subtitle and cap the greeting at two lines. Also worth asking real low-vision users whether they want the greeting at all.
 
 ### 3.4 Contrast measurements
 All text pairs pass 4.5:1. Lowest text pairs: check-in title on its green background 4.58:1, sand labels on sand background 4.93:1, dark-green eyebrows 5.14:1. Input, secondary-button and check-ring borders are 3.08–3.36:1 after this round's `--border` change, passing the 3:1 non-text rule. Remaining sub-3:1 pairs are decorative only: hairlines between rows, the step bar track, the sheet handle, card accent stripes and the assistant icon tile. None of these carries meaning on its own.
 
-### 3.5 Harmless but noisy 401 on cold start (open, low)
+### 3.5 Harmless but noisy 401 on cold start (fixed 2026-12-12)
+Fix applied: `GET /api/me` now answers `{ snapshot: null }` when nobody is signed in. A fresh device loads with no console errors.
+
 A fresh browser asks `GET /api/me` before knowing whether this device is signed in, and the browser logs the 401 as an error. Not visible to users. Fix: skip the call when the device has never been in server mode.
 
-### 3.6 Toast outlives its screen (open, low)
+### 3.6 Toast outlives its screen (fixed 2026-12-12)
+Fix applied: changing screens clears the toast, except one that still offers Undo.
+
 See Add something above. Fix: clear the toast on route change unless its Undo is still valid.
 
 ### 3.7 Considered and left alone

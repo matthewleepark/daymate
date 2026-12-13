@@ -9,13 +9,17 @@
 //                            data-submit (forms), data-change and data-input
 
 import { store } from './store.js';
-import { t, lang, dir } from './i18n.js';
+import { t, lang, dir, fmtTime } from './i18n.js';
 import { icon } from './ui/icons.js';
 import { esc, avatar, logoMark } from './ui/html.js';
-import { sheet, toast, initOverlay } from './ui/overlay.js';
-import { openItemSheet, toggleDone } from './ui/items.js';
+import { sheet, toast, clearToast, initOverlay } from './ui/overlay.js';
+import { openItemSheet, toggleDone, snoozeItem, answerAsk, claimItem, setPickupStatus } from './ui/items.js';
+import { initSwipe } from './ui/swipe.js';
+import { initPull } from './ui/pull.js';
+import { initQuickAdd, closeQuickMenu } from './ui/quick.js';
 import { openYouSheet } from './ui/you.js';
 import { todayISO } from './core/dates.js';
+import { clearOffline } from './sync.js';
 
 import * as welcome from './screens/welcome.js';
 import * as setup from './screens/setup.js';
@@ -27,8 +31,12 @@ import * as family from './screens/family.js';
 import * as person from './screens/person.js';
 import * as reminders from './screens/reminders.js';
 import * as offline from './screens/offline.js';
+import * as week from './screens/week.js';
+import * as display from './screens/display.js';
+import * as connect from './screens/connect.js';
+import { openSuggestionsSheet, addSuggestion, skipSuggestion } from './ui/suggestions.js';
 
-const SCREENS = { welcome, setup, invite, join, today: todayScreen, add, family, person, reminders, offline };
+const SCREENS = { welcome, setup, invite, join, today: todayScreen, add, family, person, reminders, offline, week, display, connect };
 
 const ROUTES = [
   { re: /^\/welcome$/, name: 'welcome', shell: 'bare', open: true, guestOnly: true },
@@ -40,6 +48,9 @@ const ROUTES = [
   { re: /^\/family$/, name: 'family', shell: 'app', tab: 'family' },
   { re: /^\/family\/([\w-]+)$/, name: 'person', shell: 'app', tab: 'family', keys: ['id'] },
   { re: /^\/reminders$/, name: 'reminders', shell: 'app', tab: 'reminders' },
+  { re: /^\/week$/, name: 'week', shell: 'app', tab: 'family' },
+  { re: /^\/display$/, name: 'display', shell: 'display' },
+  { re: /^\/connect$/, name: 'connect', shell: 'app', tab: 'today' },
 ];
 const OFFLINE_ROUTE = { name: 'offline', shell: 'bare', open: true };
 
@@ -57,9 +68,18 @@ function parseHash() {
   return { path, query };
 }
 
-export function go(path, { replace = false } = {}) {
+/**
+ * Go to a screen. replace: don't add a history entry. now: switch screens
+ * before returning (keeps a tap's "user gesture", which the microphone needs).
+ */
+export function go(path, { replace = false, now = false } = {}) {
   const target = `#${path}`;
   if (location.hash === target) {
+    onRoute();
+    return;
+  }
+  if (now) {
+    history.pushState(null, '', target);
     onRoute();
     return;
   }
@@ -99,6 +119,7 @@ function onRoute() {
   current = { route, params, query, key };
   if (changed) {
     if (sheet.isOpen) sheet.close();
+    clearToast();
     SCREENS[route.name].enter?.(params, query);
   }
   render({ focus: changed });
@@ -117,7 +138,7 @@ function sidebar() {
   return `
     <aside class="sidebar">
       <a class="brand" href="#/today">${logoMark(40)}<span>${t('appName')}</span></a>
-      <a class="btn btn-primary btn-lg btn-block" href="#/add">${icon('plus')}<span>${esc(t('nav.addSomething'))}</span></a>
+      <a class="btn btn-primary btn-lg btn-block side-add" href="#/add">${icon('plus')}<span>${esc(t('nav.addSomething'))}</span></a>
       <nav class="side-nav" aria-label="${esc(t('nav.main'))}">
         ${link('#/today', 'today', t('nav.today'), 'sun')}
         ${link('#/family', 'family', t('nav.family'), 'users')}
@@ -141,6 +162,21 @@ function tabbar() {
     </nav>`;
 }
 
+/** "Offline. Showing your plan from 9:41 AM." at the top of every main screen. */
+function netBanner() {
+  if (store.connection !== 'offline') return '';
+  const saved = store.savedAt ? new Date(store.savedAt) : null;
+  const time = saved ? fmtTime(`${String(saved.getHours()).padStart(2, '0')}:${String(saved.getMinutes()).padStart(2, '0')}`) : '';
+  const pending = store.pending
+    ? `<span class="net-pending">${esc(t(store.pending === 1 ? 'sync.pendingOne' : 'sync.pendingMany', { n: store.pending }))}</span>`
+    : '';
+  return `<div class="net-banner" role="status">
+    <span class="net-icon">${icon('cloud-off')}</span>
+    <span class="net-text"><strong>${esc(t('sync.offline'))}</strong> ${esc(time ? t('sync.showingFrom', { time }) : t('sync.showingSaved'))}${pending}</span>
+    <button class="btn btn-sm btn-ghost" type="button" data-action="sync-now">${esc(t('sync.tryNow'))}</button>
+  </div>`;
+}
+
 /** Draw the current screen. Call after anything changes. */
 export function render({ focus = false } = {}) {
   if (!current.route) return;
@@ -151,8 +187,11 @@ export function render({ focus = false } = {}) {
   const body = screen.render(current.params, current.query);
   app.removeAttribute('aria-busy');
   if (current.route.shell === 'app') {
-    app.className = 'app app-shell';
-    app.innerHTML = `${sidebar()}<main id="view" class="view" tabindex="-1">${body}</main>${tabbar()}`;
+    app.className = `app app-shell${store.connection === 'offline' ? ' is-offline' : ''}`;
+    app.innerHTML = `${sidebar()}<main id="view" class="view" tabindex="-1">${netBanner()}${body}</main>${tabbar()}`;
+  } else if (current.route.shell === 'display') {
+    app.className = 'app app-display';
+    app.innerHTML = `<main id="view" class="view view-display" tabindex="-1">${body}</main>`;
   } else {
     app.className = 'app app-bare';
     app.innerHTML = `<main id="view" class="view view-bare" tabindex="-1">${body}</main>`;
@@ -183,6 +222,11 @@ export function errorText(err) {
     case 'code_not_found': return t('signin.notFound');
     case 'code_expired': return t('signin.expired');
     case 'item_not_found': return t('item.gone');
+    case 'pending_sync': return t('sync.notYet');
+    case 'bad_phone': return t('phone.bad');
+    case 'already_theirs': return t('ask.alreadyTheirs');
+    case 'already_done': return t('ask.alreadyDone');
+    case 'needs_server': return t('conn.needsServer');
     default: return t('error.generic');
   }
 }
@@ -195,6 +239,7 @@ export async function attempt(fn) {
     console.error(err);
     if (err?.status === 401) {
       store.data = null;
+      clearOffline(); // the session ended: don't keep the family's plan on this device
       sheet.close();
       toast(t('error.signedOut'));
       go('/welcome', { replace: true });
@@ -208,6 +253,22 @@ export async function attempt(fn) {
 const globalActions = {
   'open-item': (el) => openItemSheet(el.dataset.id, el.dataset.date || null),
   'toggle-done': (el) => toggleDone(el.dataset.id, el, el.dataset.date || null),
+  'sg-review': () => openSuggestionsSheet(),
+  'sg-open': (el) => openSuggestionsSheet(el.dataset.id),
+  'sg-add': (el) => addSuggestion(el.dataset.id),
+  'sg-skip': (el) => skipSuggestion(el.dataset.id),
+  'ask-yes': (el) => answerAsk(el.dataset.id, true),
+  'ask-no': (el) => answerAsk(el.dataset.id, false),
+  'claim-row': (el) => claimItem(el.dataset.id, { date: el.dataset.date || null }),
+  'pickup-status': (el) => setPickupStatus(el.dataset.id, el.dataset.date || null, el.dataset.status),
+  'sync-now': async (el) => {
+    el.disabled = true;
+    const ok = await store.repo.tryReconnect?.();
+    if (!ok) {
+      el.disabled = false;
+      toast(t('sync.stillOffline'));
+    }
+  },
   'open-you': () => openYouSheet(),
   'close-sheet': () => sheet.close(),
   skip: () => document.getElementById('view')?.focus(),
@@ -246,8 +307,66 @@ function wireEvents() {
   window.addEventListener('hashchange', onRoute);
 }
 
+/** Someone is typing or in the middle of adding: don't redraw under them. */
+function busy() {
+  const a = document.activeElement;
+  if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return true;
+  return ['add', 'setup', 'invite', 'join'].includes(current.route?.name);
+}
+
+async function readClipboard() {
+  try {
+    return (await navigator.clipboard.readText()).trim();
+  } catch {
+    return '';
+  }
+}
+
+/** Paste from the clipboard into Add. Must run from a tap (browsers ask permission). */
+export async function pasteToAdd() {
+  const text = await readClipboard();
+  if (text) go(`/add/type?text=${encodeURIComponent(text.slice(0, 500))}`);
+  else {
+    go('/add/type?paste=1');
+    toast(t('paste.empty'));
+  }
+}
+
 export function startApp() {
   initOverlay();
   wireEvents();
+  store.hooks.onChange = () => {
+    if (!current.route || busy()) return;
+    render();
+    if (sheet.isOpen && sheet.itemId && !store.item(sheet.itemId)) sheet.close();
+  };
+  store.hooks.onSynced = ({ sent = 0, dropped = 0 } = {}) => {
+    if (dropped) toast(t(dropped === 1 ? 'sync.refusedOne' : 'sync.refusedMany', { n: dropped }));
+    else toast(sent ? t(sent === 1 ? 'sync.backSentOne' : 'sync.backSentMany', { n: sent }) : t('sync.back'));
+  };
+  initSwipe({
+    onDone: (id, date) => {
+      store.setPrefs({ swipeTipDismissed: true });
+      toggleDone(id, null, date);
+    },
+    onSnooze: (id) => {
+      store.setPrefs({ swipeTipDismissed: true });
+      snoozeItem(id).then((ok) => { if (!ok) render(); });
+    },
+  });
+  initPull({
+    canPull: () => current.route?.shell === 'app' && !sheet.isOpen,
+    onRefresh: async () => {
+      if (store.repo.refreshQuietly) await store.repo.refreshQuietly();
+      render();
+    },
+  });
+  initQuickAdd((key) => {
+    closeQuickMenu();
+    if (key === 'paste') pasteToAdd();
+    else if (key === 'speak') go('/add/speak?auto=1', { now: true });
+    else go(`/add/${key}`);
+  });
   onRoute();
+  store.repo.start?.();
 }

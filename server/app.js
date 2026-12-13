@@ -6,6 +6,11 @@
 //
 // Request flow:  security headers -> origin check -> find route -> read JSON
 //                -> who is asking (session cookie) -> permission check -> handler
+//
+// Families, people, items, push, the calendar feed and reading sentences live
+// here. Bigger features have their own route modules: routes/handoffs.js
+// ("can you take this?" and pickup updates) and routes/connections.js
+// (connected calendars and suggestions). Shared helpers are in http.js.
 
 import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
@@ -16,20 +21,19 @@ import {
   parseCookies, sessionCookie, clearedSessionCookie, createRateLimiter, clientAddress, isSecureRequest,
 } from './auth.js';
 import { canSeeItem, canEditItem, canMarkDone, canManageFamily, itemWriteProblem, snapshotFor } from './permissions.js';
+import { HttpError, send, readJson, cleanText } from './http.js';
+import { handoffRoutes } from './routes/handoffs.js';
+import { connectionRoutes } from './routes/connections.js';
 import { AssistantError } from './assistant.js';
 import { buildCalendar } from './ics.js';
-import { ROLES, ACCESS, COLORS, defaultAccess, isManagerFor, nextColor, sanitizeItem, itemProblems } from '../web/js/core/family.js';
+import { ROLES, ACCESS, COLORS, defaultAccess, isManagerFor, nextColor, sanitizeItem, itemProblems, cleanPhone } from '../web/js/core/family.js';
 import { isValidISODate, isValidTime, todayISO } from '../web/js/core/dates.js';
 import { localNow } from './notify.js';
+import { connectionView, suggestionView } from './connections.js';
+import { FetchError } from './safe-fetch.js';
 import { buildSampleFamily } from '../web/js/core/sample.js';
 
-export class HttpError extends Error {
-  constructor(status, code, message) {
-    super(message || code);
-    this.status = status;
-    this.code = code;
-  }
-}
+export { HttpError };
 
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -65,37 +69,9 @@ const MIME = {
 
 const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 
-function send(res, status, body, headers = {}) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
-  res.end(JSON.stringify(body));
-}
-
-async function readJson(req, limit) {
-  const type = req.headers['content-type'] || '';
-  if (!type.startsWith('application/json')) throw new HttpError(415, 'json_required');
-  let size = 0;
-  const chunks = [];
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > limit) throw new HttpError(413, 'too_large');
-    chunks.push(chunk);
-  }
-  if (chunks.length === 0) return {};
-  try {
-    const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    return value && typeof value === 'object' ? value : {};
-  } catch {
-    throw new HttpError(400, 'bad_json');
-  }
-}
-
-function cleanText(value, max) {
-  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '';
-}
-
 const AI_DAILY_LIMIT = 150; // AI readings per household per day (cost cap)
 
-const LANGUAGES = ['en', 'es'];
+const LANGUAGES = ['en', 'es', 'ko'];
 
 function cleanTimeZone(value) {
   if (typeof value !== 'string' || value.length > 60) return null;
@@ -107,8 +83,17 @@ function cleanTimeZone(value) {
   }
 }
 
+const NO_CONNECTIONS = {
+  googleOn: false,
+  async addIcs() { throw new FetchError('connections_off'); },
+  importFile() { throw new FetchError('connections_off'); },
+  async sync() { return { added: 0 }; },
+  googleStart() { throw new FetchError('google_off'); },
+  async googleFinish() { throw new FetchError('google_off'); },
+};
+
 export function createApp({
-  repo, assistant, pusher = { enabled: false, publicKey: null }, webRoot,
+  repo, assistant, pusher = { enabled: false, publicKey: null }, webRoot, connections = NO_CONNECTIONS,
   secureCookies = false, trustProxy = false, publicOrigin = null, log = console,
 }) {
   const root = resolve(webRoot);
@@ -163,7 +148,13 @@ export function createApp({
 
   function snapshot(viewer) {
     const household = repo.getHousehold(viewer.householdId);
-    return snapshotFor(viewer, household, repo.listMembers(household.id), repo.listItems(household.id));
+    return {
+      ...snapshotFor(viewer, household, repo.listMembers(household.id), repo.listItems(household.id)),
+      // My connected calendars and what they found (only ever mine).
+      connections: repo.listConnections(viewer.id).map(connectionView),
+      suggestions: repo.listSuggestions(viewer.id).map(suggestionView),
+      googleSignIn: connections.googleOn,
+    };
   }
 
   function familyMember(viewer, id) {
@@ -260,13 +251,16 @@ export function createApp({
           inviteCode: invited ? uniqueInviteCode() : null,
           inviteExpiresAt: invited ? inviteExpiry(INVITE_DAYS * 24 * 60) : null,
         });
+        if (m.phone) repo.setPhone(idFor(m.id), m.phone);
       }
       for (const it of sample.items) {
+        const id = randomUUID();
         repo.addItem({
-          ...it, id: randomUUID(), householdId,
+          ...it, id, householdId,
           forIds: it.forIds.map(idFor), responsibleId: idFor(it.responsibleId),
           createdBy: idFor(it.createdBy), doneBy: idFor(it.doneBy),
         });
+        if (it.askTo) repo.setAsk(id, { to: idFor(it.askTo), by: idFor(it.askBy), note: it.askNote || null, date: it.askDate || null });
       }
     });
     const meId = idFor(sample.meId);
@@ -274,7 +268,11 @@ export function createApp({
     send(res, 201, { snapshot: snapshot(repo.getMember(meId)) });
   }
 
-  const me = ({ res, viewer }) => send(res, 200, { snapshot: snapshot(viewer) });
+  /** Who am I? Answers "nobody yet" on a fresh device instead of an error. */
+  const me = ({ req, res }) => {
+    const viewer = currentMember(req);
+    send(res, 200, { snapshot: viewer ? snapshot(viewer) : null });
+  };
 
   function updateHousehold({ res, body, viewer }) {
     const household = repo.getHousehold(viewer.householdId);
@@ -363,6 +361,11 @@ export function createApp({
     const access = !self && ACCESS.includes(body.access) ? body.access : member.access;
     const isManager = isManagerFor(role, access);
     if (member.isManager && !isManager) assertManagersRemain(viewer.householdId, member.id, false);
+    if (body.phone !== undefined) {
+      const phone = cleanPhone(body.phone);
+      if (body.phone && !phone) throw new HttpError(400, 'bad_phone');
+      repo.setPhone(member.id, phone);
+    }
     repo.updateMember(member.id, {
       name: cleanText(body.name, 40) || member.name,
       role,
@@ -443,7 +446,19 @@ export function createApp({
       }
     }
     repo.updateItem(existing.id, next);
+    // A new owner makes an open "can you take this?" question moot.
+    if (existing.askTo && next.responsibleId !== existing.responsibleId) repo.setAsk(existing.id, { to: null });
     send(res, 200, { snapshot: snapshot(viewer) });
+  }
+
+  /** Things a person may change about themselves (today: the phone number the family can call). */
+  function updateMe({ res, body, viewer }) {
+    if (body.phone !== undefined) {
+      const phone = cleanPhone(body.phone);
+      if (body.phone && !phone) throw new HttpError(400, 'bad_phone');
+      repo.setPhone(viewer.id, phone);
+    }
+    send(res, 200, { snapshot: snapshot(repo.getMember(viewer.id)) });
   }
 
   function removeItem({ res, viewer, params, url }) {
@@ -485,10 +500,14 @@ export function createApp({
   async function pushTest({ res, viewer }) {
     if (!pusher.enabled) throw new HttpError(503, 'push_off');
     const household = repo.getHousehold(viewer.householdId);
-    const es = household.language === 'es';
+    const words = {
+      en: ['Reminders are on', 'Daymate will remind you here.'],
+      es: ['Los recordatorios están activados', 'Daymate te avisará aquí.'],
+      ko: ['알림이 켜졌어요', 'Daymate가 여기로 알려 드릴게요.'],
+    }[household.language] || ['Reminders are on', 'Daymate will remind you here.'];
     const delivered = await pusher.sendToMember(viewer.id, {
-      title: es ? 'Los recordatorios están activados' : 'Reminders are on',
-      body: es ? 'Daymate te avisará aquí.' : 'Daymate will remind you here.',
+      title: words[0],
+      body: words[1],
       url: '#/today',
       tag: 'test',
     });
@@ -544,6 +563,12 @@ export function createApp({
     send(res, 200, result);
   }
 
+  // ---------- routes that live in their own modules ----------
+  const ctx = {
+    repo, pusher, connections, publicOrigin, trustProxy, log,
+    snapshot, visibleItem, familyMember,
+  };
+
   // ---------- routing table ----------
   // [method, path, handler, options]
   const table = [
@@ -553,7 +578,8 @@ export function createApp({
     ['POST', '/api/join', join, { open: true }],
     ['POST', '/api/logout', logout, { open: true }],
     ['POST', '/api/logout/all', logoutEverywhere],
-    ['GET', '/api/me', me],
+    ['GET', '/api/me', me, { open: true }],
+    ['PATCH', '/api/me', updateMe],
     ['PATCH', '/api/household', updateHousehold, { manager: true }],
     ['DELETE', '/api/household', deleteHousehold, { manager: true }],
     ['GET', '/api/export', exportHousehold, { manager: true }],
@@ -572,6 +598,8 @@ export function createApp({
     ['POST', '/api/push/test', pushTest],
     ['POST', '/api/me/feed', myFeed],
     ['GET', '/api/feed/:token.ics', calendarFeed, { open: true }],
+    ...handoffRoutes(ctx),
+    ...connectionRoutes(ctx),
   ];
   const routes = table.map(([method, path, handler, opts = {}]) => ({
     method,
@@ -646,6 +674,12 @@ export function createApp({
     if (isSecureRequest(req, trustProxy)) res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
     const url = new URL(req.url, 'http://localhost');
     try {
+      // Android "Share to Daymate" before the service worker is ready: just open Add.
+      if (url.pathname === '/share-target' && req.method === 'POST') {
+        res.writeHead(303, { Location: './#/add' });
+        res.end();
+        return;
+      }
       if (!url.pathname.startsWith('/api/')) {
         await serveStatic(req, res, url.pathname);
         return;
@@ -668,6 +702,9 @@ export function createApp({
       if (res.headersSent) return;
       if (err instanceof HttpError) {
         send(res, err.status, { error: err.code });
+      } else if (err instanceof FetchError) {
+        const unreachable = ['calendar_unreachable', 'calendar_timeout', 'google_failed'].includes(err.code);
+        send(res, unreachable ? 502 : 400, { error: err.code });
       } else if (err instanceof AssistantError) {
         send(res, err.code === 'ai_off' ? 503 : 502, { error: err.code });
       } else {

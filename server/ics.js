@@ -42,7 +42,8 @@ function rrule(item) {
 function kindLabel(kind, lang) {
   const en = { appointment: 'Appointment', event: '', task: 'To do', reminder: 'Remember', pickup: 'Pickup' };
   const es = { appointment: 'Cita', event: '', task: 'Por hacer', reminder: 'Recordar', pickup: 'Recogida' };
-  return (lang === 'es' ? es : en)[kind] || '';
+  const ko = { appointment: '예약', event: '', task: '할 일', reminder: '기억할 일', pickup: '픽업' };
+  return ({ es, ko }[lang] || en)[kind] || '';
 }
 
 /**
@@ -76,7 +77,7 @@ export function buildCalendar({ household, items, members, calendarName }) {
     const who = [...new Set([...item.forIds, item.responsibleId].filter(Boolean))].map(nameOf).filter(Boolean);
     const description = [
       who.length ? who.join(', ') : '',
-      item.responsibleId ? `${lang === 'es' ? 'Se encarga' : 'Taking care of it'}: ${nameOf(item.responsibleId) || ''}` : '',
+      item.responsibleId ? `${({ es: 'Se encarga', ko: '맡은 사람' })[lang] || 'Taking care of it'}: ${nameOf(item.responsibleId) || ''}` : '',
       item.notes || '',
     ].filter(Boolean).join('\n');
 

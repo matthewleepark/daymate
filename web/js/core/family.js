@@ -32,6 +32,22 @@ export const SCHEDULED_KINDS = ['appointment', 'event', 'pickup'];
 // Kinds that are things to do or remember (shown in Reminders).
 export const TODO_KINDS = ['task', 'reminder'];
 
+// What the person doing a pickup can tell the family, in order.
+export const PICKUP_STATUS = ['onway', 'here', 'done'];
+
+/** A phone number people can tap to call: digits and + ( ) - . spaces, 25 characters at most. */
+export function cleanPhone(value) {
+  if (typeof value !== 'string') return null;
+  const v = value.replace(/\s+/g, ' ').trim();
+  if (!v || v.length > 25 || !/^\+?[\d\s().-]{3,}$/.test(v) || !/\d{3}/.test(v.replace(/\D/g, ''))) return null;
+  return v;
+}
+
+/** The number to put in a tel: link. */
+export function telHref(phone) {
+  return `tel:${String(phone || '').replace(/[^\d+]/g, '')}`;
+}
+
 /** Managers (parents who see everything) run the family. Always derived, never stored by hand. */
 export function isManagerFor(role, access) {
   return role === 'parent' && access === 'everything';

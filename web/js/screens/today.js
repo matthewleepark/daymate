@@ -2,13 +2,17 @@
 // needs attention, without showing everything at once.
 
 import { store } from '../store.js';
-import { t, tn, fmtDate, fmtTime, locale, capitalize } from '../i18n.js';
+import { t, tn, fmtDate, fmtTime, locale, capitalize, relativeDay } from '../i18n.js';
 import { icon } from '../ui/icons.js';
-import { esc, pageHeader } from '../ui/html.js';
-import { timelineRow, todoRow } from '../ui/items.js';
+import { esc, pageHeader, avatar, kindBadge, peopleChips, timeText, shortWhen } from '../ui/html.js';
+import { timelineRow, todoRow, pickupStepper, contactsFor, mapsHref, openItemSheet, repeatText } from '../ui/items.js';
 import { refresh, today, attempt } from '../app.js';
 import { buildCheckIn } from '../core/checkin.js';
-import { compareItems, nowHHMM, timeToMinutes, expandItems, addDays } from '../core/dates.js';
+import { compareItems, nowHHMM, timeToMinutes, expandItems, addDays, itemMinutes, occurrence } from '../core/dates.js';
+import { findAttention } from '../core/attention.js';
+import { attentionRow } from '../ui/attention.js';
+import { suggestionsCard, openSuggestionsSheet } from '../ui/suggestions.js';
+import { telHref } from '../core/family.js';
 import { pushState, enablePush, isSubscribed } from '../push.js';
 import { toast } from '../ui/overlay.js';
 
@@ -23,15 +27,33 @@ import { SCHEDULED_KINDS, TODO_KINDS } from '../core/family.js';
 const COLLAPSED = 5;
 let showAll = false;
 let speaking = false;
+let openOnMount = null; // a notification asked to show one item
+let showFound = false; // a notification said "Daymate found new things"
 
 function stopSpeaking() {
   if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   speaking = false;
 }
 
-export function enter() {
+export function enter(_params, query = {}) {
   showAll = false;
   stopSpeaking();
+  openOnMount = query.item ? { id: query.item, date: query.date || null } : null;
+  showFound = Boolean(query.suggestions);
+}
+
+/** A one-time offer to bring in calendars (until someone connects one or says not now). */
+function connectCard() {
+  if (store.connections.length || store.prefs.connectPromptDismissed || store.me.access === 'own') return '';
+  return `<section class="nudge connect-nudge" aria-labelledby="cn-title">
+    <div class="nudge-icon">${icon('calendar')}</div>
+    <div><h2 id="cn-title">${esc(t('conn.nudgeTitle'))}</h2><p>${esc(t('conn.nudgeText'))}</p>
+      <div class="nudge-actions">
+        <a class="btn btn-primary btn-sm" href="#/connect">${esc(t('conn.nudgeGo'))}</a>
+        <button class="btn btn-ghost btn-sm" type="button" data-action="connect-later">${esc(t('today.pushLater'))}</button>
+      </div>
+    </div>
+  </section>`;
 }
 export function leave() {
   stopSpeaking();
@@ -102,6 +124,74 @@ function pushCard() {
   </section>`;
 }
 
+/** Someone asked me "can you take this?": the most important thing on the screen. */
+function askCards() {
+  const me = store.me;
+  const mine = store.items.filter((i) => i.askTo === me.id && !i.done);
+  if (!mine.length) return '';
+  return mine.map((raw) => {
+    const item = raw.askDate ? occurrence(raw, raw.askDate) : raw;
+    const by = store.member(raw.askBy);
+    const repeat = !raw.askDate && (raw.repeat || 'none') !== 'none' ? repeatText(raw) : '';
+    return `<section class="ask-card" aria-labelledby="ask-${esc(raw.id)}">
+      <p class="ask-from" id="ask-${esc(raw.id)}">${avatar(by, 'sm')}<span><strong>${esc(t('ask.asks', { name: by?.name || '' }))}</strong></span></p>
+      <button class="ask-item" type="button" data-action="open-item" data-id="${esc(raw.id)}" data-date="${esc(raw.askDate || '')}">
+        ${kindBadge(item.kind)}
+        <span class="tl-body"><span class="tl-title">${esc(item.title)}</span>
+          <span class="tl-meta"><span>${esc(repeat || shortWhen(item))}</span>${item.location ? `<span class="where">${icon('map-pin')}${esc(item.location)}</span>` : ''}${peopleChips(item.forIds)}</span></span>
+      </button>
+      ${raw.askNote ? `<p class="ask-note">“${esc(raw.askNote)}”</p>` : ''}
+      <div class="ask-actions">
+        <button class="btn btn-primary btn-lg" type="button" data-action="ask-yes" data-id="${esc(raw.id)}">${icon('check')}<span>${esc(t('ask.yes'))}</span></button>
+        <button class="btn btn-secondary btn-lg" type="button" data-action="ask-no" data-id="${esc(raw.id)}">${esc(t('ask.no'))}</button>
+      </div>
+    </section>`;
+  }).join('');
+}
+
+/** The pickup I'm doing soon: one big card with everything a grandparent needs. */
+function pickupHero(all, td, nowMin) {
+  const me = store.me;
+  const mine = all
+    .filter((i) => i.date === td && i.kind === 'pickup' && i.responsibleId === me.id && !i.done)
+    .sort(compareItems);
+  const soon = mine.find((i) => {
+    const at = itemMinutes(i);
+    if (at < 0) return true; // no time: show it all day
+    return nowMin >= at - 180 && nowMin <= at + 120;
+  });
+  if (!soon) return '';
+  const contacts = contactsFor(soon);
+  const minutesAway = soon.time ? timeToMinutes(soon.time) - nowMin : null;
+  const countdown = minutesAway != null && minutesAway > 0 && minutesAway <= 90 ? t('pickup.inMinutes', { n: minutesAway }) : '';
+  return `<section class="pickup-hero" aria-labelledby="hero-title">
+    <div class="hero-glow" aria-hidden="true"></div>
+    <p class="hero-eyebrow">${icon('car', { size: 20 })}<span>${esc(t('pickup.yours'))}</span>${countdown ? `<span class="hero-countdown">${esc(countdown)}</span>` : ''}</p>
+    <h2 class="hero-title" id="hero-title"><button type="button" data-action="open-item" data-id="${esc(soon.id)}" data-date="${esc(soon.occurrenceDate || '')}">${esc(soon.title)}</button></h2>
+    <p class="hero-when">${esc(timeText(soon) || t('time.anytime'))}${soon.location ? ` · ${esc(soon.location)}` : ''}</p>
+    ${soon.forIds.length ? `<p class="hero-kids">${peopleChips(soon.forIds)}</p>` : ''}
+    ${pickupStepper(soon)}
+    <div class="hero-actions">
+      ${soon.location ? `<a class="btn btn-hero" href="${esc(mapsHref(soon.location))}" target="_blank" rel="noopener">${icon('navigation')}<span>${esc(t('contact.directions'))}</span></a>` : ''}
+      ${contacts[0] ? `<a class="btn btn-hero" href="${esc(telHref(contacts[0].phone))}">${icon('phone')}<span>${esc(t('contact.call', { name: contacts[0].name }))}</span></a>` : ''}
+    </div>
+  </section>`;
+}
+
+/** Unowned things, clashes and unanswered asks in the coming week. */
+function attentionCard(td) {
+  if (store.me.access === 'own') return '';
+  const list = findAttention({ items: store.items, today: td, nowTime: nowHHMM(), days: 7 });
+  if (!list.length) return '';
+  return `<section class="attention" aria-labelledby="att-title">
+    <div class="attention-head">
+      <h2 id="att-title">${icon('flag', { size: 20 })}<span>${esc(t('attention.title'))}</span><span class="count">${list.length}</span></h2>
+      <a class="attention-more" href="#/week">${esc(t('attention.week'))}${icon('chevron-right', { size: 18, cls: 'flip-rtl' })}</a>
+    </div>
+    <ul class="att-list">${list.slice(0, 3).map((a) => attentionRow(a, td)).join('')}</ul>
+  </section>`;
+}
+
 function addTiles() {
   const tile = (href, ic, tone, label, hint) =>
     `<a class="tile" href="${href}"><span class="tile-icon ${tone}">${icon(ic)}</span><span>${esc(label)}<small>${esc(hint)}</small></span></a>`;
@@ -125,10 +215,12 @@ export function render() {
 
   if (store.items.length === 0) {
     return `<div class="page">${header}
+      ${suggestionsCard()}
       <section class="welcome-card">
         <h2>${esc(t('today.firstTitle'))}</h2>
         <p>${esc(t('today.firstText'))}</p>
         ${addTiles()}
+        <a class="connect-link" href="#/connect">${icon('calendar', { size: 20 })}<span>${esc(t('conn.firstLink'))}</span>${icon('chevron-right', { size: 18, cls: 'flip-rtl' })}</a>
       </section>
     </div>`;
   }
@@ -150,11 +242,14 @@ export function render() {
     .filter((i) => TODO_KINDS.includes(i.kind) && i.date && i.date <= td && (!i.done || i.date === td))
     .sort((a, b) => Number(a.done) - Number(b.done) || compareItems(a, b));
 
+  const action = `${askCards()}${pickupHero(all, td, nowMin)}`;
+
   return `
     <div class="page page-wide">
       ${header}
+      ${action ? `<div class="today-action">${action}</div>` : ''}
       <div class="today-grid">
-        <div class="ga-checkin">${checkInCard()}${pushCard()}</div>
+        <div class="ga-checkin">${suggestionsCard()}${checkInCard()}${attentionCard(td)}${connectCard()}${pushCard()}</div>
 
         <section class="section ga-schedule" aria-labelledby="sched-title">
           <div class="section-head">
@@ -185,6 +280,17 @@ export function render() {
 }
 
 export function mount() {
+  if (openOnMount) {
+    const { id, date } = openOnMount;
+    openOnMount = null;
+    history.replaceState(null, '', '#/today');
+    if (store.item(id)) openItemSheet(id, date);
+  }
+  if (showFound) {
+    showFound = false;
+    history.replaceState(null, '', '#/today');
+    if (store.suggestions.length) openSuggestionsSheet();
+  }
   if (pushSubscribed === null && pushState() === 'ok') {
     isSubscribed().then((on) => {
       pushSubscribed = on;
@@ -202,6 +308,10 @@ export const actions = {
     } else if (ok === false) {
       toast(t('push.failed'));
     }
+    refresh();
+  },
+  'connect-later': () => {
+    store.setPrefs({ connectPromptDismissed: true });
     refresh();
   },
   'push-later': () => {

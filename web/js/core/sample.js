@@ -7,11 +7,11 @@ import { buildProposal } from './understand.js';
 export function buildSampleFamily(today) {
   const d = (n) => addDays(today, n);
   const members = [
-    { id: 'sarah', name: 'Sarah', role: 'parent', color: 'sage', access: 'everything', isManager: true, joined: true },
-    { id: 'james', name: 'James', role: 'parent', color: 'sky', access: 'everything', isManager: true, joined: true },
+    { id: 'sarah', name: 'Sarah', role: 'parent', color: 'sage', access: 'everything', isManager: true, joined: true, phone: '555-0101' },
+    { id: 'james', name: 'James', role: 'parent', color: 'sky', access: 'everything', isManager: true, joined: true, phone: '555-0102' },
     { id: 'emma', name: 'Emma', role: 'child', color: 'rose', access: 'own', isManager: false, joined: false },
     { id: 'leo', name: 'Leo', role: 'child', color: 'butter', access: 'own', isManager: false, joined: false },
-    { id: 'rose', name: 'Grandma Rose', role: 'grandparent', color: 'lilac', access: 'helper', isManager: false, joined: true },
+    { id: 'rose', name: 'Grandma Rose', role: 'grandparent', color: 'lilac', access: 'helper', isManager: false, joined: true, phone: '555-0105' },
   ];
 
   const item = (id, fields) => ({
@@ -35,8 +35,13 @@ export function buildSampleFamily(today) {
     item('t2', { kind: 'task', title: 'Pay the water bill', date: d(0), responsibleId: 'sarah', done: true, doneAt: `${d(0)}T08:05:00`, doneBy: 'sarah' }),
     // Yesterday, still open
     item('r3', { kind: 'reminder', title: 'Sign the reading log', date: d(-1), responsibleId: 'james', forIds: ['emma'] }),
-    // Coming up
-    item('i6', { kind: 'appointment', title: 'Eye doctor', date: d(1), time: '11:00', location: 'Northside Eye Clinic', forIds: ['rose'], responsibleId: 'james' }),
+    // Coming up. James has work tomorrow during Grandma's eye appointment, so he has asked Sarah to take it.
+    item('i6', {
+      kind: 'appointment', title: 'Eye doctor', date: d(1), time: '11:00', location: 'Northside Eye Clinic', forIds: ['rose'], responsibleId: 'james',
+      askTo: 'sarah', askBy: 'james', askNote: 'I have a client meeting at 11', createdBy: 'james',
+    }),
+    item('i11', { kind: 'event', title: 'Work', date: d(1), time: '09:00', endTime: '17:00', location: 'Downtown office', forIds: ['james'], createdBy: 'james' }),
+    item('i12', { kind: 'pickup', title: 'Swim practice pickup', date: d(3), time: '17:30', location: 'Westside Pool', forIds: ['leo'] }),
     item('i7', { kind: 'event', title: 'Piano lesson', date: d(1), time: '17:00', endTime: '17:45', location: "Ms. Lee's studio", forIds: ['leo'], responsibleId: 'rose' }),
     item('r4', { kind: 'reminder', title: 'Return the field trip permission slip', date: d(1), responsibleId: 'leo', forIds: ['leo'], remind: 'morningOf' }),
     item('t3', { kind: 'task', title: "Buy a present for Mia's party", date: d(2), responsibleId: 'sarah', forIds: ['emma'] }),

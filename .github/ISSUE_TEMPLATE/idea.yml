@@ -1,0 +1,28 @@
+name: Idea or request
+description: Suggest something that would help families
+labels: [idea]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Who in the family has this problem, and how often?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+    validations:
+      required: true
+  - type: dropdown
+    id: who
+    attributes:
+      label: Who would use it most?
+      multiple: true
+      options: [Parents, Grandparents, Kids, Sitters and caregivers]
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Where does the idea come from?
+      description: A family's words, a pilot note, a review of another app, or a hunch. (Our docs keep evidence and hunches apart.)
