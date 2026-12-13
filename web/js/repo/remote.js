@@ -39,7 +39,7 @@ export function createRemoteRepo({ ai, push = false }) {
 
     async load() {
       try {
-        return (await api('GET', '/me')).snapshot;
+        return (await api('GET', '/me')).snapshot || null;
       } catch (err) {
         if (err.status === 401) return null;
         throw err;

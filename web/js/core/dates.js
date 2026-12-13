@@ -155,15 +155,3 @@ export function expandItems(items, from, to) {
   }
   return out;
 }
-
-/** The next day on or after `from` when the item happens, or null. */
-export function nextOccurrence(item, from, horizonDays = 400) {
-  if (!item.date) return null;
-  if ((item.repeat || 'none') === 'none') return item.date >= from ? item.date : null;
-  let d = item.date > from ? item.date : from;
-  for (let i = 0; i < horizonDays; i++, d = addDays(d, 1)) {
-    if (item.repeatUntil && d > item.repeatUntil) return null;
-    if (occursOn(item, d)) return d;
-  }
-  return null;
-}

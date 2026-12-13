@@ -3,12 +3,7 @@
 import { store } from '../store.js';
 import { t, fmtTime, relativeDay } from '../i18n.js';
 import { icon } from './icons.js';
-import { esc, timeText } from './html.js';
-
-/** "Thu · 3:15 PM", "Today · After school". */
-export function shortWhen(item, today) {
-  return [item.date ? relativeDay(item.date, today) : '', timeText(item)].filter(Boolean).join(' · ');
-}
+import { esc, shortWhen } from './html.js';
 
 export function attentionRow(a, today) {
   const first = a.items[0];

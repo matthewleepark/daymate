@@ -110,3 +110,11 @@ Ready for a moderated pilot with real families on a private HTTPS staging URL. B
 **Browser (headless Edge, phone size):** Connect screen with phone guess; Apple permission sheet; numbered link steps; a private address refused; a real public Google calendar link (US holidays) connected and found 5 upcoming events; a school .ics file found 4; review sheet, detail, add; "Found N new things" card on Today and adding from it; the whole app in Korean (Today, Add with a Korean sentence, Reminders, Connect, Week, Settings). Bugs found and fixed: source-card titles squeezed by the tag; the same file imported twice made duplicates; an imported file was named after its file name instead of the calendar.
 
 **Not tested:** real Google sign-in and Gmail (needs a Google client ID, which is the server owner's to create), Apple and Outlook links with real accounts, Korean voice recognition on a phone.
+
+## 10. Round 4 (2026-12-12): cleanup pass
+
+**Automated:** 83 tests, 83 pass. New: `test/i18n.test.js` (every Spanish and Korean key exists, with the same `{placeholders}` as English). Changed: signed-out checks now expect `{ snapshot: null }` from `GET /api/me` and a 401 from routes that need a session.
+
+**Refactor checked by the full suite:** `server/app.js` split into `http.js`, `routes/handoffs.js` and `routes/connections.js` (992 to 707 lines); dictionaries split into `i18n-en.js` and `i18n-es.js`; one shared confirm-sheet template and one `shortWhen` replace four and three copies.
+
+**Browser (headless Edge, phone):** a fresh device loads the welcome screen with no console errors; an Undo toast survives a screen change; the delete confirmation renders from the shared template; at the largest text size the title is shorter and the hint is hidden; Spanish and Korean load after the split; a private calendar address is still refused.

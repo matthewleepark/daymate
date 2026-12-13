@@ -379,6 +379,8 @@ export const ko = {
   'sync.pendingTag': '아직 동기화 안 됨',
   'sync.pendingHelp': '이 휴대폰에 저장했어요. 다시 연결되면 바로 가족에게 전해져요.',
   'sync.savedForLater': '저장했어요. 다시 연결되면 보낼게요.',
+  'sync.refusedOne': '다시 연결됐어요. 오프라인에서 바꾼 1개는 그사이 바뀌거나 삭제되어 저장하지 못했어요.',
+  'sync.refusedMany': '다시 연결됐어요. 오프라인에서 바꾼 {n}개는 그사이 바뀌거나 삭제되어 저장하지 못했어요.',
   'sync.notYet': '아직 저장하는 중이에요. 잠시 뒤에 다시 해 주세요.',
 
   'ask.button': '다른 사람에게 부탁하기',

@@ -15,9 +15,9 @@
 import { store } from '../store.js';
 import { t, tn, fmtTime } from '../i18n.js';
 import { icon } from '../ui/icons.js';
-import { esc, pageHeader } from '../ui/html.js';
+import { esc, pageHeader, confirmHTML } from '../ui/html.js';
 import { sheet, toast } from '../ui/overlay.js';
-import { attempt, refresh, go, errorText } from '../app.js';
+import { attempt, refresh, errorText } from '../app.js';
 import { suggestionRow, openSuggestionsSheet } from '../ui/suggestions.js';
 
 let banner = null; // { kind, found } or { error } after coming back from Google
@@ -277,12 +277,7 @@ export const actions = {
     const c = store.connections.find((x) => x.id === el.dataset.id);
     if (!c) return;
     sheet.open({
-      html: `<h2 id="sheet-title" class="sheet-title">${esc(t('conn.removeTitle', { name: c.label }))}</h2>
-        <p class="sheet-sub">${esc(t('conn.removeText'))}</p>
-        <div class="sheet-actions">
-          <button class="btn btn-danger btn-lg btn-block" type="button" data-action="conn-remove-yes">${esc(t('conn.removeYes'))}</button>
-          <button class="btn btn-secondary btn-lg btn-block" type="button" data-action="close-sheet">${esc(t('cancel'))}</button>
-        </div>`,
+      html: confirmHTML({ title: t('conn.removeTitle', { name: c.label }), text: t('conn.removeText'), yes: t('conn.removeYes'), yesAction: 'conn-remove-yes' }),
       actions: {
         'conn-remove-yes': async () => {
           const ok = await attempt(() => store.apply(store.repo.removeConnection(c.id)));
@@ -296,4 +291,3 @@ export const actions = {
   },
 };
 
-export { go };

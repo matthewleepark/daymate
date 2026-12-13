@@ -23,7 +23,7 @@
 | C1 | **Visible focus ring on dark buttons** (done 2026-11-09) | Keyboard and switch users could not see focus on "Yes, add it" (2.04:1) | Anyone not using touch | 33 | T (measured) | done |
 | C2 | **Screen-reader pass** (VoiceOver, TalkBack) | The confirm card's label and value pairs are visual only; nothing has been listened to | Low-vision parents and grandparents | 32 | R | half a day |
 | C3 | **Private HTTPS staging URL** | Push, Home Screen install and secure cookies cannot be tested on localhost | Every pilot family | 34 | T | needs owner approval; free tier likely |
-| C4 | **Shorter Today header at large text** | At the largest size the greeting fills the screen above the first plan | Low-vision users | 28 | T (screenshot) | 1 hour |
+| C4 | **Shorter Today header at large text** (done 2026-12-12) | At the largest size the greeting fills the screen above the first plan | Low-vision users | 28 | T (screenshot) | 1 hour |
 
 ## 2. High value (next)
 
@@ -40,8 +40,8 @@
 
 | # | Feature | Notes | Score |
 |---|---|---|---:|
-| M1 | Clear the toast on navigation | Polish; UX-AUDIT 3.6 | 22 |
-| M2 | Silent sign-in probe (no 401 in the console) | Developer hygiene; UX-AUDIT 3.5 | 18 |
+| M1 | Clear the toast on navigation (done 2026-12-12) | Polish; UX-AUDIT 3.6 | 22 |
+| M2 | Silent sign-in probe (no 401 in the console) (done 2026-12-12) | Developer hygiene; UX-AUDIT 3.5 | 18 |
 | M3 | Email or SMS invite delivery | Today the parent copies the code and sends it. Fine for the pilot; a provider adds cost and a privacy review | 23 |
 | M4 | Right-to-left layout | Blueprint §9. CSS logical properties are already used; needs a test language and mirrored icons | 22 |
 | M5 | Export as ICS and CSV as well as JSON | Portability promise; cheap once ICS exists | 20 |

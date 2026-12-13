@@ -97,7 +97,10 @@ test('the app files are served, but nothing outside web/', async () => {
 });
 
 test('you must be signed in to read family data', async () => {
-  const { status } = await client()('GET', '/api/me');
+  const who = await client()('GET', '/api/me');
+  assert.equal(who.status, 200, '"who am I?" is not an error on a fresh device');
+  assert.equal(who.data.snapshot, null);
+  const { status } = await client()('POST', '/api/items', { title: 'x', kind: 'task' });
   assert.equal(status, 401);
 });
 
@@ -374,7 +377,8 @@ test('managers can export (without codes) and delete everything', async () => {
   const del = await parent('DELETE', '/api/household');
   assert.equal(del.status, 200);
   const after = await parent('GET', '/api/me');
-  assert.equal(after.status, 401);
+  assert.equal(after.data.snapshot, null, 'the family is gone, so nobody is signed in');
+  assert.equal((await parent('GET', '/api/export')).status, 401);
 });
 
 test('sign out everywhere ends every session for that person', async () => {
@@ -383,7 +387,8 @@ test('sign out everywhere ends every session for that person', async () => {
   const code = (await parent('GET', '/api/me')).data.snapshot.members.find((m) => m.id === byName.Pat.id).inviteCode;
   const second = await joinAs(code);
   await second('POST', '/api/logout/all', {});
-  assert.equal((await parent('GET', '/api/me')).status, 401);
+  assert.equal((await parent('GET', '/api/me')).data.snapshot, null, 'every session of that person ended');
+  assert.equal((await parent('POST', '/api/items', { title: 'x', kind: 'task' })).status, 401);
 });
 
 test('the sample family loads with a full day', async () => {

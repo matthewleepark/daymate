@@ -72,7 +72,17 @@ export function initOverlay() {
 }
 
 let toastTimer;
+let toastHasAction = false;
+
+/** Called when the screen changes. An Undo stays available until it times out. */
+export function clearToast() {
+  if (toastHasAction) return;
+  clearTimeout(toastTimer);
+  hideToast();
+}
+
 export function toast(message, { action, onAction } = {}) {
+  toastHasAction = Boolean(action);
   const el = document.getElementById('toast');
   el.innerHTML = `<div class="toast-inner"><span>${esc(message)}</span>${action ? `<button class="toast-action" type="button">${esc(action)}</button>` : ''}</div>`;
   if (action) {

@@ -8,7 +8,7 @@
 import { store } from '../store.js';
 import { t, tn, fmtDate, locale, relativeDay, lang } from '../i18n.js';
 import { icon } from '../ui/icons.js';
-import { esc, avatar, kindBadge, peopleChips, pageHeader, timeText } from '../ui/html.js';
+import { esc, avatar, kindBadge, peopleChips, pageHeader, timeText, shortWhen } from '../ui/html.js';
 import { detailRows, itemFormHTML, readItemForm, formProblem, showFormError, fullWhen } from '../ui/items.js';
 import { toast } from '../ui/overlay.js';
 import { attempt, refresh, go, today, errorText, pasteToAdd } from '../app.js';
@@ -432,14 +432,6 @@ function thinkingView() {
     <p class="lead" role="status">${esc(t(st.photoUrl ? 'photo.reading' : 'thinking'))}</p>
     ${st.text && !st.photoUrl ? `<p class="transcript">“${esc(st.text)}”</p>` : ''}
   </div></div>`;
-}
-
-function shortWhen(p) {
-  const parts = [];
-  if (p.date) parts.push(relativeDay(p.date, today()));
-  const time = timeText(p);
-  if (time) parts.push(time);
-  return parts.join(' · ');
 }
 
 function resultsView() {

@@ -4,7 +4,7 @@
 import { store } from '../store.js';
 import { t, tn, fmtDate, fmtTime, locale, capitalize, relativeDay } from '../i18n.js';
 import { icon } from '../ui/icons.js';
-import { esc, pageHeader, avatar, kindBadge, peopleChips, timeText, names } from '../ui/html.js';
+import { esc, pageHeader, avatar, kindBadge, peopleChips, timeText, shortWhen } from '../ui/html.js';
 import { timelineRow, todoRow, pickupStepper, contactsFor, mapsHref, openItemSheet, repeatText } from '../ui/items.js';
 import { refresh, today, attempt } from '../app.js';
 import { buildCheckIn } from '../core/checkin.js';
@@ -122,11 +122,6 @@ function pushCard() {
       </div>
     </div>
   </section>`;
-}
-
-/** "Thu · 3:15 PM", "Today · After school". */
-function shortWhen(item) {
-  return [item.date ? relativeDay(item.date, today()) : '', timeText(item)].filter(Boolean).join(' · ');
 }
 
 /** Someone asked me "can you take this?": the most important thing on the screen. */

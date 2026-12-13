@@ -67,7 +67,7 @@ The `web/` folder also runs with no server. Everything is then saved only on tha
 npm test
 ```
 
-There are 81 tests: the sentence reader, the permission rules, the reminder scheduler and calendar feed, "needs attention", handoffs and pickup updates, and the whole API end to end. A headless-browser walkthrough and the measurements behind it are written up in [docs/TEST-REPORT.md](docs/TEST-REPORT.md).
+There are 83 tests: the sentence reader, the permission rules, the reminder scheduler and calendar feed, "needs attention", handoffs and pickup updates, and the whole API end to end. A headless-browser walkthrough and the measurements behind it are written up in [docs/TEST-REPORT.md](docs/TEST-REPORT.md).
 
 ---
 
@@ -77,32 +77,39 @@ There are 81 tests: the sentence reader, the permission rules, the reminder sche
 daymate/
 ├─ web/                      The app (plain HTML, CSS and JavaScript, no build step)
 │  ├─ index.html
-│  ├─ css/styles.css         The design system (colors, type, every component)
+│  ├─ css/styles.css         The design system: color tokens (light and dark), type, every component
 │  ├─ js/
 │  │  ├─ main.js, app.js     Start-up, router, shared navigation, event wiring
 │  │  ├─ store.js            Picks where data lives: the server, or this device
 │  │  ├─ sync.js             Offline: the saved plan, the outbox, and quiet refreshes
-│  │  ├─ i18n.js             English + Spanish, dates/times per region
-│  │  ├─ screens/            One file per screen
-│  │  ├─ ui/                 Shared pieces: item rows, sheets, settings, invites
+│  │  ├─ i18n.js             Dates, times and plurals per region
+│  │  ├─ i18n-en.js, -es, -ko  The words, one file per language (a test checks they match)
+│  │  ├─ screens/            One file per screen (Today, Add, Family, Week, Connect, Display...)
+│  │  ├─ ui/                 Shared pieces: item rows and sheets, templates (html.js), swipe, pull, quick add
 │  │  ├─ repo/               local.js (on-device) and remote.js (talks to the API)
 │  │  └─ core/               Logic shared with the server (see below)
-│  ├─ manifest.webmanifest   Makes it installable
-│  └─ sw.js                  Lets it open offline
+│  ├─ manifest.webmanifest   Makes it installable (shortcuts, Android share target)
+│  └─ sw.js                  Opens offline, shows notifications, receives shared photos
 ├─ server/                   The backend (Node.js, no framework)
-│  ├─ index.js               Starts the server
-│  ├─ app.js                 Routes, security checks, static files
+│  ├─ index.js               Starts the server and the background jobs
+│  ├─ app.js                 Core routes, security checks, static files
+│  ├─ http.js                Small helpers shared by the routes
+│  ├─ routes/                handoffs.js ("can you take this?", pickups), connections.js (calendars)
 │  ├─ db.js                  SQLite database and every query
 │  ├─ auth.js                Sessions, invite codes, rate limiting
 │  ├─ permissions.js         Who can see and change what
 │  ├─ assistant.js           The Family Memory Assistant (rules + Claude)
 │  ├─ push.js, notify.js     Web push (VAPID) and the per-minute reminder scheduler
+│  ├─ connections.js         Reads connected calendars and Gmail, makes suggestions
+│  ├─ safe-fetch.js          Fetches pasted calendar links safely (no private addresses)
+│  ├─ secrets.js             Encrypts calendar links and sign-in tokens
 │  └─ ics.js                 The private calendar feed (iCalendar)
 ├─ test/                     Automated tests (node --test)
-└─ docs/                     Blueprint, research, roadmap, audits and the user-test script
+├─ docs/                     Blueprint, research, roadmap, audits, connections plan
+└─ .github/                  Tests on every push, Pages preview, PR and issue templates
 ```
 
-`web/js/core/` holds plain JavaScript with no browser or server code: dates, family rules, the sentence reader and the check-in. Both the app and the server import the same files, so a sentence is understood the same way in both places.
+`web/js/core/` holds plain JavaScript with no browser or server code: dates, family rules, the sentence readers (English and Korean), the calendar-file reader, "needs attention" and the check-in. Both the app and the server import the same files, so a sentence is understood the same way in both places.
 
 ---
 

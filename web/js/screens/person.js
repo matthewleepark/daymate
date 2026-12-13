@@ -3,7 +3,7 @@
 import { store } from '../store.js';
 import { t, relativeDay } from '../i18n.js';
 import { icon } from '../ui/icons.js';
-import { esc, avatar } from '../ui/html.js';
+import { esc, avatar, confirmHTML } from '../ui/html.js';
 import { timelineRow, todoRow } from '../ui/items.js';
 import { accessOptions, openInviteSheet } from '../ui/people.js';
 import { sheet, toast } from '../ui/overlay.js';
@@ -127,12 +127,7 @@ export const actions = {
     const id = personId;
     const m = store.member(id);
     sheet.open({
-      html: `<h2 id="sheet-title" class="sheet-title">${esc(t('person.remove'))}</h2>
-        <p class="sheet-sub">${esc(t('person.removeConfirm', { name: m.name }))}</p>
-        <div class="sheet-actions">
-          <button class="btn btn-danger btn-lg btn-block" type="button" data-action="remove-yes">${esc(t('person.removeYes'))}</button>
-          <button class="btn btn-secondary btn-lg btn-block" type="button" data-action="close-sheet">${esc(t('cancel'))}</button>
-        </div>`,
+      html: confirmHTML({ title: t('person.remove'), text: t('person.removeConfirm', { name: m.name }), yes: t('person.removeYes'), yesAction: 'remove-yes' }),
       actions: {
         'remove-yes': async () => {
           const ok = await attempt(() => store.apply(store.repo.removeMember(id)));
@@ -141,7 +136,6 @@ export const actions = {
           go('/family');
           toast(t('person.removed', { name: m.name }));
         },
-        'close-sheet': () => sheet.close(),
       },
     });
   },

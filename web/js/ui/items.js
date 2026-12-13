@@ -3,7 +3,7 @@
 import { store } from '../store.js';
 import { t, fmtDate, fmtTime, relativeDay, capitalize } from '../i18n.js';
 import { icon, KIND_ICONS } from './icons.js';
-import { esc, avatar, personChip, peopleChips, kindBadge, timeText } from './html.js';
+import { esc, avatar, personChip, peopleChips, kindBadge, timeText, confirmHTML } from './html.js';
 import { sheet, toast } from './overlay.js';
 import { attempt, refresh, today } from '../app.js';
 import { KINDS, REMIND, REPEAT, TIME_LABELS, TODO_KINDS, itemProblems, telHref } from '../core/family.js';
@@ -350,12 +350,10 @@ function deleteSeriesView(item) {
 }
 
 function deleteView(item) {
-  return `
-    <h2 id="sheet-title" class="sheet-title">${esc(t('item.deleteConfirm', { title: item.title }))}</h2>
-    <div class="sheet-actions">
-      <button class="btn btn-danger btn-lg btn-block" type="button" data-action="item-delete-yes">${icon('trash')}<span>${esc(t('item.deleteYes'))}</span></button>
-      <button class="btn btn-secondary btn-lg btn-block" type="button" data-action="item-back">${esc(t('item.keep'))}</button>
-    </div>`;
+  return confirmHTML({
+    title: t('item.deleteConfirm', { title: item.title }), yes: t('item.deleteYes'), yesAction: 'item-delete-yes', yesIcon: 'trash',
+    no: t('item.keep'), noAction: 'item-back',
+  });
 }
 
 // ---------- actions shared by the sheet, Today and swipes ----------

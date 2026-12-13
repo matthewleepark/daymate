@@ -12,7 +12,7 @@ import { store } from './store.js';
 import { t, lang, dir, fmtTime } from './i18n.js';
 import { icon } from './ui/icons.js';
 import { esc, avatar, logoMark } from './ui/html.js';
-import { sheet, toast, initOverlay } from './ui/overlay.js';
+import { sheet, toast, clearToast, initOverlay } from './ui/overlay.js';
 import { openItemSheet, toggleDone, snoozeItem, answerAsk, claimItem, setPickupStatus } from './ui/items.js';
 import { initSwipe } from './ui/swipe.js';
 import { initPull } from './ui/pull.js';
@@ -119,6 +119,7 @@ function onRoute() {
   current = { route, params, query, key };
   if (changed) {
     if (sheet.isOpen) sheet.close();
+    clearToast();
     SCREENS[route.name].enter?.(params, query);
   }
   render({ focus: changed });
@@ -339,8 +340,9 @@ export function startApp() {
     render();
     if (sheet.isOpen && sheet.itemId && !store.item(sheet.itemId)) sheet.close();
   };
-  store.hooks.onSynced = ({ sent = 0 } = {}) => {
-    toast(sent ? t(sent === 1 ? 'sync.backSentOne' : 'sync.backSentMany', { n: sent }) : t('sync.back'));
+  store.hooks.onSynced = ({ sent = 0, dropped = 0 } = {}) => {
+    if (dropped) toast(t(dropped === 1 ? 'sync.refusedOne' : 'sync.refusedMany', { n: dropped }));
+    else toast(sent ? t(sent === 1 ? 'sync.backSentOne' : 'sync.backSentMany', { n: sent }) : t('sync.back'));
   };
   initSwipe({
     onDone: (id, date) => {

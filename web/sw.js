@@ -3,7 +3,7 @@
 // version when online; the saved copy is only used when offline.
 // Family data (/api/) is never cached here.
 
-const CACHE = 'daymate-v4';
+const CACHE = 'daymate-v5';
 const SHELL = [
   './',
   './index.html',
@@ -20,6 +20,8 @@ const SHELL = [
   './js/core/sample.js',
   './js/core/understand.js',
   './js/i18n.js',
+  './js/i18n-en.js',
+  './js/i18n-es.js',
   './js/i18n-ko.js',
   './js/main.js',
   './js/push.js',

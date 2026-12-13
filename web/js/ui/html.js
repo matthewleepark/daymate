@@ -2,9 +2,10 @@
 // Every piece of user text goes through esc() so names like "<script>" are
 // shown as text instead of running as code.
 
-import { t, fmtTime } from '../i18n.js';
+import { t, fmtTime, relativeDay } from '../i18n.js';
 import { icon, KIND_ICONS } from './icons.js';
 import { initials } from '../core/family.js';
+import { todayISO } from '../core/dates.js';
 import { store } from '../store.js';
 
 export function esc(value) {
@@ -59,4 +60,23 @@ export function pageHeader({ eyebrow = '', title, sub = '', back = '' }) {
       </div>
       ${me ? `<button class="you-button" type="button" data-action="open-you" aria-label="${esc(t('nav.settings'))}">${avatar(me, 'lg')}</button>` : ''}
     </header>`;
+}
+
+/** "Thu · 3:15 PM", "Today · After school": the short "when" used in lists and cards. */
+export function shortWhen(item, today = todayISO()) {
+  return [item.date ? relativeDay(item.date, today) : '', timeText(item)].filter(Boolean).join(' · ');
+}
+
+/**
+ * The "are you sure?" sheet, used for every delete, remove and disconnect.
+ * yesAction / noAction are data-action names handled by the sheet's actions.
+ */
+export function confirmHTML({ title, text = '', yes, yesAction, yesIcon = '', no = t('cancel'), noAction = 'close-sheet' }) {
+  return `
+    <h2 id="sheet-title" class="sheet-title">${esc(title)}</h2>
+    ${text ? `<p class="sheet-sub">${esc(text)}</p>` : ''}
+    <div class="sheet-actions">
+      <button class="btn btn-danger btn-lg btn-block" type="button" data-action="${esc(yesAction)}">${yesIcon ? icon(yesIcon) : ''}<span>${esc(yes)}</span></button>
+      <button class="btn btn-secondary btn-lg btn-block" type="button" data-action="${esc(noAction)}">${esc(no)}</button>
+    </div>`;
 }

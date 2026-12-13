@@ -3,7 +3,7 @@
 import { store } from '../store.js';
 import { t, LANGUAGES, lang, setLanguage } from '../i18n.js';
 import { icon } from './icons.js';
-import { esc, avatar } from './html.js';
+import { esc, avatar, confirmHTML } from './html.js';
 import { sheet, toast } from './overlay.js';
 import { attempt, refresh, go } from '../app.js';
 import { pushState, enablePush, disablePush, isSubscribed } from '../push.js';
@@ -162,13 +162,7 @@ function view() {
 }
 
 function confirmView(titleKey, textKey, yesKey, action) {
-  return `
-    <h2 id="sheet-title" class="sheet-title">${esc(t(titleKey))}</h2>
-    <p class="sheet-sub">${esc(t(textKey))}</p>
-    <div class="sheet-actions">
-      <button class="btn btn-danger btn-lg btn-block" type="button" data-action="${action}">${esc(t(yesKey))}</button>
-      <button class="btn btn-secondary btn-lg btn-block" type="button" data-action="you-back">${esc(t('cancel'))}</button>
-    </div>`;
+  return confirmHTML({ title: t(titleKey), text: t(textKey), yes: t(yesKey), yesAction: action, noAction: 'you-back' });
 }
 
 async function leaveFamily(message) {

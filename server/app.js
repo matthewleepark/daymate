@@ -6,6 +6,11 @@
 //
 // Request flow:  security headers -> origin check -> find route -> read JSON
 //                -> who is asking (session cookie) -> permission check -> handler
+//
+// Families, people, items, push, the calendar feed and reading sentences live
+// here. Bigger features have their own route modules: routes/handoffs.js
+// ("can you take this?" and pickup updates) and routes/connections.js
+// (connected calendars and suggestions). Shared helpers are in http.js.
 
 import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
@@ -15,27 +20,20 @@ import {
   SESSION_COOKIE, SESSION_DAYS, INVITE_DAYS, DEVICE_LINK_MINUTES, CSRF_HEADER, newToken, hashToken, newInviteCode, normalizeInviteCode,
   parseCookies, sessionCookie, clearedSessionCookie, createRateLimiter, clientAddress, isSecureRequest,
 } from './auth.js';
-import {
-  canSeeItem, canEditItem, canMarkDone, canManageFamily, itemWriteProblem, snapshotFor,
-  canAskAbout, canAnswerAsk, canCancelAsk, canClaim, canUpdatePickup, takeProblem,
-} from './permissions.js';
+import { canSeeItem, canEditItem, canMarkDone, canManageFamily, itemWriteProblem, snapshotFor } from './permissions.js';
+import { HttpError, send, readJson, cleanText } from './http.js';
+import { handoffRoutes } from './routes/handoffs.js';
+import { connectionRoutes } from './routes/connections.js';
 import { AssistantError } from './assistant.js';
 import { buildCalendar } from './ics.js';
-import { ROLES, ACCESS, COLORS, PICKUP_STATUS, defaultAccess, isManagerFor, nextColor, sanitizeItem, itemProblems, cleanPhone } from '../web/js/core/family.js';
-import { isValidISODate, isValidTime, todayISO, occursOn, occurrence } from '../web/js/core/dates.js';
+import { ROLES, ACCESS, COLORS, defaultAccess, isManagerFor, nextColor, sanitizeItem, itemProblems, cleanPhone } from '../web/js/core/family.js';
+import { isValidISODate, isValidTime, todayISO } from '../web/js/core/dates.js';
 import { localNow } from './notify.js';
-import { notificationText } from './notify-text.js';
-import { connectionView, suggestionView, PROVIDERS } from './connections.js';
+import { connectionView, suggestionView } from './connections.js';
 import { FetchError } from './safe-fetch.js';
 import { buildSampleFamily } from '../web/js/core/sample.js';
 
-export class HttpError extends Error {
-  constructor(status, code, message) {
-    super(message || code);
-    this.status = status;
-    this.code = code;
-  }
-}
+export { HttpError };
 
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -70,34 +68,6 @@ const MIME = {
 };
 
 const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
-
-function send(res, status, body, headers = {}) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
-  res.end(JSON.stringify(body));
-}
-
-async function readJson(req, limit) {
-  const type = req.headers['content-type'] || '';
-  if (!type.startsWith('application/json')) throw new HttpError(415, 'json_required');
-  let size = 0;
-  const chunks = [];
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > limit) throw new HttpError(413, 'too_large');
-    chunks.push(chunk);
-  }
-  if (chunks.length === 0) return {};
-  try {
-    const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    return value && typeof value === 'object' ? value : {};
-  } catch {
-    throw new HttpError(400, 'bad_json');
-  }
-}
-
-function cleanText(value, max) {
-  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '';
-}
 
 const AI_DAILY_LIMIT = 150; // AI readings per household per day (cost cap)
 
@@ -201,47 +171,6 @@ export function createApp({
     return item;
   }
 
-  /**
-   * Tell family members about something that just happened (an ask, an answer,
-   * a pickup update). Never tells the person who did it. Sent in the background:
-   * a slow push service must not make the "Yes" button slow.
-   */
-  function notifyMembers(viewer, memberIds, kind, data) {
-    if (!pusher.enabled) return;
-    const household = repo.getHousehold(viewer.householdId);
-    const members = repo.listMembers(household.id);
-    const today = localNow(household.timeZone).date;
-    const ids = [...new Set(memberIds.filter((id) => id && id !== viewer.id))];
-    for (const id of ids) {
-      const payload = notificationText(household.language, kind, { ...data, members, today });
-      Promise.resolve(pusher.sendToMember(id, payload)).catch((err) => log.error?.(err));
-    }
-  }
-
-  /** The occurrence date a request is about: required for one day of a repeating item. */
-  function occurrenceDate(item, body) {
-    if (item.repeat === 'none' || body.every === true) return null;
-    if (!isValidISODate(body.date) || !occursOn(item, body.date)) throw new HttpError(400, 'date_required');
-    return body.date;
-  }
-
-  /**
-   * Hand one day of a repeating item to someone: a one-off copy for that day,
-   * owned by them, and the series skips that day. Returns the copy's id.
-   */
-  function takeOverOneDay(item, date, responsibleId) {
-    const id = randomUUID();
-    repo.addItem({
-      ...item, id, date, responsibleId,
-      repeat: 'none', repeatUntil: null, skipDates: [], doneDates: [],
-      done: false, doneAt: null, doneBy: null, source: 'handoff',
-    });
-    repo.updateItem(item.id, { ...item, skipDates: [...new Set([...item.skipDates, date])].sort() });
-    return id;
-  }
-
-  const managersOf = (householdId) => repo.listMembers(householdId).filter((m) => m.isManager).map((m) => m.id);
-
   function understandingContext(viewer, body) {
     const household = repo.getHousehold(viewer.householdId);
     return {
@@ -339,7 +268,11 @@ export function createApp({
     send(res, 201, { snapshot: snapshot(repo.getMember(meId)) });
   }
 
-  const me = ({ res, viewer }) => send(res, 200, { snapshot: snapshot(viewer) });
+  /** Who am I? Answers "nobody yet" on a fresh device instead of an error. */
+  const me = ({ req, res }) => {
+    const viewer = currentMember(req);
+    send(res, 200, { snapshot: viewer ? snapshot(viewer) : null });
+  };
 
   function updateHousehold({ res, body, viewer }) {
     const household = repo.getHousehold(viewer.householdId);
@@ -518,95 +451,6 @@ export function createApp({
     send(res, 200, { snapshot: snapshot(viewer) });
   }
 
-  // ---------- "can you take this?", "I'll take it", and pickup updates ----------
-
-  function askSomeone({ res, body, viewer, params }) {
-    const item = visibleItem(viewer, params.id);
-    if (!canAskAbout(viewer, item)) throw new HttpError(403, 'not_allowed');
-    if (item.done) throw new HttpError(400, 'already_done');
-    const target = familyMember(viewer, String(body.to || ''));
-    if (target.id === viewer.id) throw new HttpError(400, 'ask_self');
-    if (target.id === item.responsibleId) throw new HttpError(400, 'already_theirs');
-    const problem = takeProblem(target, item);
-    if (problem) throw new HttpError(403, problem);
-    const date = occurrenceDate(item, body);
-    const note = cleanText(body.note, 140) || null;
-    repo.setAsk(item.id, { to: target.id, by: viewer.id, note, date });
-    notifyMembers(viewer, [target.id], 'ask', { item: date ? occurrence(item, date) : item, byId: viewer.id, note, date });
-    send(res, 200, { snapshot: snapshot(viewer) });
-  }
-
-  function answerAsk({ res, body, viewer, params }) {
-    const item = visibleItem(viewer, params.id);
-    if (!canAnswerAsk(viewer, item)) throw new HttpError(403, 'not_allowed');
-    const { askBy, askDate } = item;
-    const shown = askDate ? occurrence(item, askDate) : item;
-    let itemId = item.id;
-    if (body.accept === true) {
-      repo.transaction(() => {
-        repo.setAsk(item.id, { to: null });
-        const fresh = repo.getItem(item.id);
-        if (askDate && fresh.repeat !== 'none') itemId = takeOverOneDay(fresh, askDate, viewer.id);
-        else repo.updateItem(fresh.id, { ...fresh, responsibleId: viewer.id });
-      });
-      notifyMembers(viewer, [askBy], 'askYes', { item: shown, byId: viewer.id, date: askDate });
-    } else {
-      repo.setAsk(item.id, { to: null });
-      notifyMembers(viewer, [askBy], 'askNo', { item: shown, byId: viewer.id, date: askDate });
-    }
-    send(res, 200, { snapshot: snapshot(viewer), itemId });
-  }
-
-  function cancelAsk({ res, viewer, params }) {
-    const item = visibleItem(viewer, params.id);
-    if (!canCancelAsk(viewer, item)) throw new HttpError(403, 'not_allowed');
-    repo.setAsk(item.id, { to: null });
-    send(res, 200, { snapshot: snapshot(viewer) });
-  }
-
-  function claimItem({ res, body, viewer, params }) {
-    const item = visibleItem(viewer, params.id);
-    if (!canClaim(viewer, item)) throw new HttpError(403, 'not_allowed');
-    if (item.done) throw new HttpError(400, 'already_done');
-    const date = occurrenceDate(item, body);
-    let itemId = item.id;
-    repo.transaction(() => {
-      if (item.askTo) repo.setAsk(item.id, { to: null });
-      const fresh = repo.getItem(item.id);
-      if (date) itemId = takeOverOneDay(fresh, date, viewer.id);
-      else repo.updateItem(fresh.id, { ...fresh, responsibleId: viewer.id });
-    });
-    notifyMembers(viewer, [item.createdBy], 'claimed', { item: date ? occurrence(item, date) : item, byId: viewer.id, date });
-    send(res, 200, { snapshot: snapshot(viewer), itemId });
-  }
-
-  function pickupStatus({ res, body, viewer, params }) {
-    const item = visibleItem(viewer, params.id);
-    if (!canUpdatePickup(viewer, item)) throw new HttpError(403, 'not_allowed');
-    const status = body.status === null ? null : PICKUP_STATUS.includes(body.status) ? body.status : undefined;
-    if (status === undefined) throw new HttpError(400, 'bad_status');
-    const date = item.repeat === 'none' ? item.date : occurrenceDate(item, body);
-    if (!date) throw new HttpError(400, 'date_required');
-    const unchanged = item.pickupStatus === status && item.pickupStatusDate === date;
-    repo.transaction(() => {
-      repo.setPickupStatus(item.id, { status, date, by: viewer.id });
-      if (status === 'done') {
-        const fresh = repo.getItem(item.id);
-        if (fresh.repeat !== 'none') {
-          repo.updateItem(fresh.id, { ...fresh, doneDates: [...new Set([...fresh.doneDates, date])].sort() });
-        } else if (!fresh.done) {
-          repo.updateItem(fresh.id, { ...fresh, done: true, doneAt: new Date().toISOString(), doneBy: viewer.id });
-        }
-      }
-    });
-    if (status && !unchanged) {
-      notifyMembers(viewer, [...managersOf(viewer.householdId), item.createdBy], 'pickup', {
-        item: item.repeat === 'none' ? item : occurrence(item, date), byId: viewer.id, status, date,
-      });
-    }
-    send(res, 200, { snapshot: snapshot(viewer) });
-  }
-
   /** Things a person may change about themselves (today: the phone number the family can call). */
   function updateMe({ res, body, viewer }) {
     if (body.phone !== undefined) {
@@ -615,119 +459,6 @@ export function createApp({
       repo.setPhone(viewer.id, phone);
     }
     send(res, 200, { snapshot: snapshot(repo.getMember(viewer.id)) });
-  }
-
-  // ---------- connected calendars and inboxes ----------
-
-  function ownConnection(viewer, id) {
-    const conn = repo.getConnection(id);
-    if (!conn || conn.memberId !== viewer.id) throw new HttpError(404, 'not_found');
-    return conn;
-  }
-
-  const listConnections = ({ res, viewer }) => send(res, 200, { snapshot: snapshot(viewer) });
-
-  async function addIcsConnection({ res, body, viewer }) {
-    const result = await connections.addIcs(viewer, {
-      url: body.url, label: cleanText(body.label, 60), provider: PROVIDERS.includes(body.provider) ? body.provider : 'other',
-    });
-    send(res, 201, { snapshot: snapshot(viewer), connectionId: result.connection.id, added: result.added, count: result.count ?? 0 });
-  }
-
-  function importCalendarFile({ res, body, viewer }) {
-    const result = connections.importFile(viewer, { text: String(body.text || ''), label: cleanText(body.label, 60), filename: cleanText(body.filename, 60) });
-    send(res, 201, { snapshot: snapshot(viewer), connectionId: result.connection.id, added: result.added, count: result.count });
-  }
-
-  async function syncConnection({ res, viewer, params }) {
-    const conn = ownConnection(viewer, params.id);
-    const result = await connections.sync(conn, { notify: false });
-    send(res, 200, { snapshot: snapshot(viewer), added: result.added, error: result.error || null });
-  }
-
-  function removeConnection({ res, viewer, params }) {
-    ownConnection(viewer, params.id);
-    repo.removeConnection(params.id);
-    send(res, 200, { snapshot: snapshot(viewer) });
-  }
-
-  function redirect(res, location) {
-    res.writeHead(302, { Location: location, 'Cache-Control': 'no-store' });
-    res.end();
-  }
-
-  function callbackUrl(req) {
-    const origin = publicOrigin || `${isSecureRequest(req, trustProxy) ? 'https' : 'http'}://${req.headers.host}`;
-    return `${origin.replace(/\/$/, '')}/api/connect/google/callback`;
-  }
-
-  /** "Connect Google": a normal link the person taps; the browser goes to Google's own permission screen. */
-  function googleStart({ req, res, viewer, url }) {
-    try {
-      redirect(res, connections.googleStart(viewer, url.searchParams.get('kind'), callbackUrl(req)));
-    } catch (err) {
-      redirect(res, `/#/connect?error=${encodeURIComponent(err.code || 'google_failed')}`);
-    }
-  }
-
-  async function googleCallback({ res, url }) {
-    if (url.searchParams.get('error')) return redirect(res, '/#/connect?error=google_denied');
-    try {
-      const result = await connections.googleFinish({ code: url.searchParams.get('code'), state: url.searchParams.get('state') });
-      redirect(res, `/#/connect?connected=${encodeURIComponent(result.kind)}&found=${result.added || 0}`);
-    } catch (err) {
-      redirect(res, `/#/connect?error=${encodeURIComponent(err.code || 'google_failed')}`);
-    }
-  }
-
-  function ownSuggestion(viewer, id) {
-    const sg = repo.getSuggestion(id);
-    if (!sg || sg.memberId !== viewer.id || sg.status !== 'new') throw new HttpError(404, 'not_found');
-    return sg;
-  }
-
-  /** Add a suggestion to the family plan, optionally with the person's changes. */
-  function addFromSuggestion(viewer, sg, overrides = {}) {
-    const memberIds = repo.listMembers(viewer.householdId).map((m) => m.id);
-    const item = sanitizeItem({ ...sg.proposal, ...(overrides && typeof overrides === 'object' ? overrides : {}) }, memberIds);
-    const problems = itemProblems(item);
-    if (problems.length) throw new HttpError(400, 'invalid_item', problems.join(','));
-    const writeProblem = itemWriteProblem(viewer, item);
-    if (writeProblem) throw new HttpError(403, writeProblem);
-    const id = randomUUID();
-    repo.addItem({ ...item, id, householdId: viewer.householdId, createdBy: viewer.id, source: sg.proposal.source === 'email' ? 'email' : 'calendar' });
-    repo.decideSuggestion(sg.id, 'added', id);
-    return id;
-  }
-
-  function acceptSuggestion({ res, body, viewer, params }) {
-    const sg = ownSuggestion(viewer, params.id);
-    const itemId = addFromSuggestion(viewer, sg, body.overrides);
-    send(res, 200, { snapshot: snapshot(viewer), itemId });
-  }
-
-  function acceptAllSuggestions({ res, body, viewer }) {
-    const ids = Array.isArray(body.ids) ? body.ids.slice(0, 200) : repo.listSuggestions(viewer.id).map((x) => x.id);
-    let added = 0;
-    repo.transaction(() => {
-      for (const id of ids) {
-        const sg = repo.getSuggestion(String(id));
-        if (!sg || sg.memberId !== viewer.id || sg.status !== 'new') continue;
-        try {
-          addFromSuggestion(viewer, sg);
-          added++;
-        } catch {
-          // one that can't be added (no title, not allowed) stays for the person to fix
-        }
-      }
-    });
-    send(res, 200, { snapshot: snapshot(viewer), added });
-  }
-
-  function dismissSuggestion({ res, viewer, params }) {
-    const sg = ownSuggestion(viewer, params.id);
-    repo.decideSuggestion(sg.id, 'dismissed');
-    send(res, 200, { snapshot: snapshot(viewer) });
   }
 
   function removeItem({ res, viewer, params, url }) {
@@ -832,6 +563,12 @@ export function createApp({
     send(res, 200, result);
   }
 
+  // ---------- routes that live in their own modules ----------
+  const ctx = {
+    repo, pusher, connections, publicOrigin, trustProxy, log,
+    snapshot, visibleItem, familyMember,
+  };
+
   // ---------- routing table ----------
   // [method, path, handler, options]
   const table = [
@@ -841,7 +578,7 @@ export function createApp({
     ['POST', '/api/join', join, { open: true }],
     ['POST', '/api/logout', logout, { open: true }],
     ['POST', '/api/logout/all', logoutEverywhere],
-    ['GET', '/api/me', me],
+    ['GET', '/api/me', me, { open: true }],
     ['PATCH', '/api/me', updateMe],
     ['PATCH', '/api/household', updateHousehold, { manager: true }],
     ['DELETE', '/api/household', deleteHousehold, { manager: true }],
@@ -853,11 +590,6 @@ export function createApp({
     ['POST', '/api/items', addItem],
     ['PATCH', '/api/items/:id', updateItem],
     ['DELETE', '/api/items/:id', removeItem],
-    ['POST', '/api/items/:id/ask', askSomeone],
-    ['DELETE', '/api/items/:id/ask', cancelAsk],
-    ['POST', '/api/items/:id/answer', answerAsk],
-    ['POST', '/api/items/:id/claim', claimItem],
-    ['POST', '/api/items/:id/pickup', pickupStatus],
     ['POST', '/api/understand', understand],
     ['POST', '/api/understand/photo', understandPhoto, { limit: 8_000_000 }],
     ['GET', '/api/push/key', pushKey, { open: true }],
@@ -865,17 +597,9 @@ export function createApp({
     ['POST', '/api/push/unsubscribe', pushUnsubscribe],
     ['POST', '/api/push/test', pushTest],
     ['POST', '/api/me/feed', myFeed],
-    ['GET', '/api/connections', listConnections],
-    ['POST', '/api/connections/ics', addIcsConnection],
-    ['POST', '/api/connections/file', importCalendarFile, { limit: 3_500_000 }],
-    ['POST', '/api/connections/:id/sync', syncConnection],
-    ['DELETE', '/api/connections/:id', removeConnection],
-    ['GET', '/api/connect/google/start', googleStart],
-    ['GET', '/api/connect/google/callback', googleCallback, { open: true }],
-    ['POST', '/api/suggestions/accept-all', acceptAllSuggestions],
-    ['POST', '/api/suggestions/:id/accept', acceptSuggestion],
-    ['POST', '/api/suggestions/:id/dismiss', dismissSuggestion],
     ['GET', '/api/feed/:token.ics', calendarFeed, { open: true }],
+    ...handoffRoutes(ctx),
+    ...connectionRoutes(ctx),
   ];
   const routes = table.map(([method, path, handler, opts = {}]) => ({
     method,

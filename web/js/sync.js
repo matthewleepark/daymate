@@ -211,7 +211,7 @@ export function createSyncedRepo(remote, store, { onChange = () => {}, onSynced 
       store.connection = 'online';
       store.pending = 0;
       onChange();
-      if (wasOffline || result.sent) onSynced(result);
+      if (wasOffline || result.sent || result.dropped) onSynced(result);
       return true;
     } catch (err) {
       if (err.code === 'offline') {
